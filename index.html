@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contato Hostil</title>
+<meta name="claude:search" content="Jogo de ação 3D no navegador: defenda uma base na serra contra naves e drones alienígenas pilotando uma torreta antiaérea, um tanque e um helicóptero. Mira pelo mouse, mísseis perseguidores, cenário destrutível que se desfaz em placas. Estilo arcade militar dos anos 90, com campanha e modo de ondas infinitas.">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: rádio militar tenso, HUD de cabine de 1998
+   IDEA: o próprio jogo 3D é a peça; menus são placas de comando sobre a cena viva
+   PICTURE: a base sob ataque renderizada em tempo real atrás dos menus
+   COLOUR and TYPE: verde-fósforo #a8ffcf sobre vidro escuro, alerta vermelho #ff5a4a; Chakra Petch
+   LAYOUT: coluna de comando à esquerda, cena à direita, HUD nos cantos */
+:root{--hud:#a8ffcf;--hud2:#5fd69a;--warn:#ff5a4a;--gold:#ffd27a;--glass:rgba(4,12,10,.74);--line:rgba(168,255,207,.32)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;color:var(--hud);font:16px/1.45 "Chakra Petch",system-ui,sans-serif}
+#game{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+.hidden{display:none!important}
+button{font:inherit;color:inherit;cursor:pointer}
+#loading{position:fixed;inset:0;display:grid;place-items:center;background:#020605;font-size:20px;z-index:50}
+.screen{position:fixed;inset:0;z-index:20;display:flex;pointer-events:none}
+.col{pointer-events:auto;width:min(460px,100%);height:100%;overflow:auto;padding:clamp(20px,4vh,48px) clamp(18px,3vw,40px);background:linear-gradient(90deg,rgba(2,8,7,.92) 0%,rgba(2,8,7,.82) 70%,rgba(2,8,7,0) 100%)}
+.col.wide{width:min(720px,100%)}
+h1{font-size:clamp(40px,6vw,64px);line-height:1;margin:0 0 6px;font-weight:700;color:#e8fff2;text-shadow:0 0 18px rgba(120,255,180,.45)}
+h2{font-size:30px;line-height:1.1;margin:0 0 6px;color:#e8fff2}
+h3{font-size:18px;margin:22px 0 8px;color:var(--gold);font-weight:600}
+.tag{margin:0 0 26px;color:#cfeedd;max-width:40ch}
+.btn{display:block;width:100%;text-align:left;margin:8px 0;padding:12px 16px;min-height:48px;background:var(--glass);border:1px solid var(--line);clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px));font-size:18px;font-weight:600;transition:background .15s}
+.btn:hover:not(:disabled),.btn:focus-visible{background:rgba(40,110,80,.55);outline:none;border-color:var(--hud)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn small{display:block;font-size:13px;font-weight:400;opacity:.8}
+.btn.go{background:rgba(30,120,80,.7);text-align:center}
+.foot{margin-top:28px;font-size:13px;opacity:.65}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row .btn{flex:1 1 140px;width:auto}
+.mis{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.mis .st{font-size:13px;font-weight:400;white-space:nowrap}
+.st.ok{color:var(--hud2)}.st.lock{color:#889}
+.region{border-left:3px solid var(--gold);padding-left:12px;margin-top:18px}
+.region.lock{border-color:#445;opacity:.55}
+.region p{margin:2px 0 6px;font-size:14px;opacity:.8}
+.seg{display:flex;gap:6px;margin:10px 0}.seg button{flex:1;padding:8px;min-height:44px;background:var(--glass);border:1px solid var(--line)}
+.seg button.on{background:rgba(30,120,80,.7);border-color:var(--hud)}
+.seg button:disabled{opacity:.4;cursor:not-allowed}
+#briefText{color:#e2f6ea;max-width:60ch}
+ul.objs{padding-left:20px;margin:6px 0}
+table.keys{border-collapse:collapse;width:100%;font-size:15px}
+table.keys td{padding:6px 8px;border-bottom:1px solid var(--line)}
+table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
+#resultStats{display:grid;grid-template-columns:1fr auto;gap:4px 18px;margin:14px 0;font-size:17px}
+#resultStats b{text-align:right;color:#fff}
+#hud{position:fixed;inset:0;z-index:10;pointer-events:none;text-shadow:0 0 6px rgba(0,0,0,.9)}
+.panel{position:absolute;background:var(--glass);border:1px solid var(--line);padding:10px 14px}
+#obj{left:16px;top:16px;max-width:380px}
+.ph{font-size:12px;opacity:.7;margin:0 0 4px}
+#objList{list-style:none;margin:0;padding:0;font-size:15px}
+#objList li.done{color:var(--hud2);text-decoration:line-through;opacity:.8}
+#objList li.bad{color:var(--warn)}
+#radar{position:absolute;right:16px;top:16px;width:180px;height:180px;border-radius:50%;border:1px solid var(--line);background:rgba(2,14,10,.6)}
+#cross{position:absolute;left:50%;top:50%;width:46px;height:46px;transform:translate(-50%,-50%)}
+#cross i{position:absolute;background:var(--hud);box-shadow:0 0 4px #000}
+#cross i:nth-child(1){left:22px;top:0;width:2px;height:14px}#cross i:nth-child(2){left:22px;bottom:0;width:2px;height:14px}
+#cross i:nth-child(3){top:22px;left:0;height:2px;width:14px}#cross i:nth-child(4){top:22px;right:0;height:2px;width:14px}
+#cross.hit i{background:#fff}
+#gunMark{position:absolute;width:18px;height:18px;transform:translate(-50%,-50%);display:none;pointer-events:none}
+#gunMark:before,#gunMark:after{content:"";position:absolute;background:var(--hud2);box-shadow:0 0 3px #000}
+#gunMark:before{left:8px;top:0;width:2px;height:18px}#gunMark:after{top:8px;left:0;height:2px;width:18px}
+#gunMark.ok:before,#gunMark.ok:after{background:#7dff9a}#gunMark.bad:before,#gunMark.bad:after{background:var(--warn)}
+#leadMark{position:absolute;width:14px;height:14px;border:2px solid var(--gold);transform:translate(-50%,-50%) rotate(45deg);display:none;pointer-events:none;box-shadow:0 0 4px #000}
+#aimNote{position:absolute;left:50%;top:calc(50% + 34px);transform:translateX(-50%);font-size:13px;font-weight:700;letter-spacing:.06em;color:var(--gold);text-shadow:0 0 4px #000;white-space:nowrap}
+#aimNote.bad{color:var(--warn)}
+#lock{position:absolute;width:56px;height:56px;border:2px solid var(--warn);transform:translate(-50%,-50%);display:none}
+#lock.soft{border-style:dashed;opacity:.75}#lock.prog{border-color:var(--gold)}
+#lock span{position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:12px;color:var(--warn);white-space:nowrap;margin-top:2px}
+#status{left:16px;bottom:16px;width:300px}
+#vehName{font-weight:700;color:#e8fff2;margin-bottom:6px}
+.bar{height:10px;background:rgba(255,255,255,.1);margin-top:6px}.bar b{display:block;height:100%;width:100%;background:var(--hud2)}
+.bar.base b{background:var(--gold)}
+#status label{font-size:12px;opacity:.75}
+#weap{right:16px;bottom:16px;width:290px;font-size:15px}
+#weap div{display:flex;justify-content:space-between;gap:10px}
+#radio{position:absolute;left:50%;top:16px;transform:translateX(-50%);width:min(560px,56vw);text-align:center;font-size:16px}
+#radio div{background:var(--glass);margin-bottom:4px;padding:4px 10px;transition:opacity 1s}
+#hint{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);max-width:min(640px,80vw);text-align:center;background:rgba(40,30,0,.72);border:1px solid rgba(255,210,122,.5);color:var(--gold);padding:8px 14px;display:none}
+#banner{position:absolute;left:0;right:0;top:36%;text-align:center;font-size:clamp(32px,5vw,56px);font-weight:700;color:#fff;text-shadow:0 0 20px rgba(120,255,180,.7);display:none}
+#dmg{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(255,0,0,0) 50%,rgba(255,30,10,.55) 100%);opacity:0}
+#tip{position:absolute;left:50%;bottom:70px;transform:translateX(-50%);color:#fff;font-size:15px;display:none}
+#guide{position:fixed;inset:0;z-index:35;display:none;align-items:center;justify-content:center;background:rgba(0,8,6,.55)}
+#guide .card{background:var(--glass);border:1px solid var(--line);padding:18px 22px;width:min(560px,92vw);max-height:90vh;overflow:auto}
+#guide h3{margin:0 0 4px;font-size:20px;color:#e8fff2}#guide p.sub{margin:0 0 10px;opacity:.75;font-size:13px}
+#guide table{width:100%;border-collapse:collapse;font-size:14px}#guide td{padding:5px 6px;border-top:1px solid rgba(255,255,255,.08);vertical-align:top}
+#guide td:first-child{white-space:nowrap;color:var(--gold);font-weight:700;width:1%}
+#guide .btn{margin-top:12px;width:100%}
+#pauseHint{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:30;background:var(--glass);border:1px solid var(--line);padding:8px 16px;display:none}
+.lil-gui{--background-color:rgba(4,12,10,.92);--widget-color:#16302a;--hover-color:#1f4339;--focus-color:#2a5a4b;--number-color:#a8ffcf;--string-color:#ffd27a;--font-family:"Chakra Petch",system-ui,sans-serif;--font-size:12px;--title-background-color:#0d2a20;--title-text-color:#e8fff2}
+.lil-gui.root{z-index:40;max-height:100vh;overflow:auto}
+@media(max-width:700px){#radar{width:110px;height:110px}#obj{max-width:42vw;font-size:12px;padding:6px 8px}#radio{top:auto;bottom:150px;width:90vw;font-size:13px}
+#weap{width:46vw;font-size:12px;right:8px;bottom:8px}#status{width:44vw;left:8px;bottom:8px;font-size:12px}#hint{bottom:160px;font-size:13px}#guide td{font-size:12px}}
+</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js","three/addons/":"./lib/addons/"}}</script>
+</head>
+<body>
+<div id="loading">Carregando motor 3D…</div>
+<canvas id="game"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="obj" class="panel"><p class="ph" id="misName">Objetivos</p><ul id="objList"></ul></div>
+  <div id="radio"></div>
+  <canvas id="radar" width="360" height="360"></canvas>
+  <div id="cross"><i></i><i></i><i></i><i></i></div>
+  <div id="gunMark"></div>
+  <div id="leadMark"></div>
+  <div id="aimNote"></div>
+  <div id="lock"><span id="lockTxt"></span></div>
+  <div id="status" class="panel">
+    <div id="vehName"></div>
+    <div class="bar"><b id="hpBar"></b></div><label>Blindagem</label>
+    <div class="bar base"><b id="baseBar"></b></div><label>Integridade da base</label>
+  </div>
+  <div id="weap" class="panel"><div id="w1"></div><div id="w2"></div><div id="spd"></div></div>
+  <div id="hint"></div>
+  <div id="tip"></div>
+  <div id="banner"></div>
+  <div id="dmg"></div>
+</div>
+<div id="guide"><div class="card"><h3 id="guideTitle"></h3><p class="sub" id="guideSub"></p><table id="guideRows"></table><button class="btn" id="guideOk">Entendi, começar (Enter)</button></div></div>
+<div id="pauseHint">Editor aberto, jogo pausado. Clique na cena para voltar a jogar (G fecha o editor).</div>
+
+<section id="sMenu" class="screen"><div class="col">
+  <h1>CONTATO HOSTIL</h1>
+  <p class="tag">A frota Ossari chegou à Terra. Assuma a torreta, o tanque e o helicóptero e segure a linha.</p>
+  <button class="btn" data-go="sCampaign">Campanha<small>Regiões em sequência, uma missão por vez</small></button>
+  <button class="btn" data-go="sArcade">Arcade<small>Ondas infinitas, escolha o veículo</small></button>
+  <button class="btn" data-act="gfx">Editor de gráficos e iluminação<small>Sombras, cor da luz base, céu, neblina, brilho</small></button>
+  <button class="btn" data-go="sHelp">Controles</button>
+  <button class="btn" data-act="ctrl" id="btnCtrl">Modo de controle: Fácil<small>Clique para alternar entre Fácil e Clássico</small></button>
+  <p class="foot">Protótipo 0.1. Jogo original inspirado nos shooters 3D de ação do fim dos anos 90.</p>
+</div></section>
+
+<section id="sCampaign" class="screen hidden"><div class="col wide">
+  <h2>Campanha</h2>
+  <div class="seg"><button class="on">Ação</button><button disabled title="Em breve">Tática (em breve)</button></div>
+  <div id="campList"></div>
+  <button class="btn" data-go="sMenu">Voltar</button>
+</div></section>
+
+<section id="sArcade" class="screen hidden"><div class="col">
+  <h2>Arcade</h2>
+  <p class="tag">Defenda a base contra ondas cada vez maiores. Atire nos orbes para pegar bônus.</p>
+  <button class="btn" data-arcade="turret">Torreta AA Tupã<small>Fixa, canhão rápido e mísseis SAM</small></button>
+  <button class="btn" data-arcade="tank">Tanque Jaguar<small>Metralhadora com mira livre e míssil perseguidor pelo canhão</small></button>
+  <button class="btn" data-arcade="heli">Helicóptero Harpia<small>Canhão 30mm e foguetes guiados</small></button>
+  <button class="btn" data-arcade="all">Todos os veículos<small>Troque com F perto de outro veículo</small></button>
+  <p id="arcadeBest" class="foot"></p>
+  <button class="btn" data-go="sMenu">Voltar</button>
+</div></section>
+
+<section id="sBrief" class="screen hidden"><div class="col wide">
+  <p class="ph" id="briefMeta"></p>
+  <h2 id="briefTitle"></h2>
+  <p id="briefText"></p>
+  <h3>Objetivos</h3><ul class="objs" id="briefObjs"></ul>
+  <h3>Veículos</h3><p id="briefVeh"></p>
+  <div class="row"><button class="btn go" id="btnStart">Iniciar missão</button><button class="btn" data-go="sCampaign">Voltar</button></div>
+</div></section>
+
+<section id="sPause" class="screen hidden"><div class="col">
+  <h2>Pausa</h2>
+  <p class="tag" id="pauseMis"></p>
+  <button class="btn go" id="btnResume">Continuar</button>
+  <button class="btn" data-act="gfx">Editor de gráficos e iluminação</button>
+  <button class="btn" id="btnRestart">Reiniciar missão</button>
+  <button class="btn" id="btnQuit">Sair para o menu</button>
+</div></section>
+
+<section id="sResult" class="screen hidden"><div class="col">
+  <h2 id="resTitle"></h2>
+  <p class="tag" id="resText"></p>
+  <div id="resultStats"></div>
+  <button class="btn go" id="btnNext">Próxima missão</button>
+  <button class="btn" id="btnRetry">Jogar de novo</button>
+  <button class="btn" id="btnResMenu">Menu principal</button>
+</div></section>
+
+<section id="sHelp" class="screen hidden"><div class="col wide">
+  <h2>Controles</h2>
+  <div class="seg" id="ctrlSeg"><button data-ctrl="Fácil">Fácil</button><button data-ctrl="Clássico">Clássico</button></div>
+  <table class="keys">
+    <tr><td>Mouse</td><td>Câmera e mira, sempre (não precisa clicar). O veículo vira sozinho para onde você olha</td></tr>
+    <tr><td>Clique esquerdo</td><td>Arma principal (atira onde está a mira; a cruz pequena mostra para onde a arma aponta de verdade)</td></tr>
+    <tr><td>Segurar clique direito (ou E)</td><td>Mísseis/foguetes: segure com o alvo na mira até travar e solte para disparar. Toque rápido dispara no alvo mais alinhado. Todos perseguem o alvo</td></tr>
+    <tr><td>W A S D ou setas</td><td>Tanque e helicóptero: andar para onde a câmera olha (W frente, S ré, A/D para os lados)</td></tr>
+    <tr><td>Roda do mouse</td><td>Helicóptero: subir ▲ / descer ▼ (cada clique muda 8 m a altitude-alvo, e ele mantém a altura sozinho). Nos outros veículos: zoom</td></tr>
+    <tr><td>Espaço · C</td><td>Helicóptero: subir · descer sem a roda · Tanque: Espaço é freio de mão</td></tr>
+    <tr><td>Page Up · Page Down</td><td>Helicóptero: subir · descer (atalho de teclado para a altitude)</td></tr>
+    <tr><td>Shift</td><td>Helicóptero: turbo para frente</td></tr>
+    <tr><td>H</td><td>Mostra de novo o guia de controles do veículo atual</td></tr>
+    <tr><td>Z</td><td>Zoom (no helicóptero, o zoom fica só no Z)</td></tr>
+    <tr><td>Q</td><td>Tanque: mira automática no alvo sob a mira (a torre persegue sozinha)</td></tr>
+    <tr class="m-facil"><td>Assistência de mira</td><td>Alvo perto do centro puxa o tiro e já calcula onde ele vai estar; o losango dourado mostra onde atirar (ajuste no editor G → Controles)</td></tr>
+    <tr class="m-classico"><td>A / D (Clássico)</td><td>Tanque: A e D giram o casco; W e S aceleram e dão ré no eixo do casco</td></tr>
+    <tr><td>Controle (Xbox)</td><td>Analógico esq. anda · dir. mira · RT atira · LT/RB secundária · A/B sobe/desce · Y troca veículo · X câmera · Start pausa</td></tr>
+    <tr><td>F</td><td>Trocar para o veículo mais próximo (quando houver)</td></tr>
+    <tr><td>V</td><td>Câmera: terceira pessoa ou cabine</td></tr>
+    <tr><td>L</td><td>Holofote da câmera (os faróis dos veículos e o holofote da torre ficam no editor G)</td></tr>
+    <tr><td>G</td><td>Editor de gráficos e iluminação</td></tr>
+    <tr><td>Esc</td><td>Pausa</td></tr>
+  </table>
+  <button class="btn" id="btnHelpBack">Voltar</button>
+</div></section>
+
+<script type="module" src="./main.js"></script>
+</body>
+</html>

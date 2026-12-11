@@ -1,0 +1,162 @@
+{
+ "gun": {
+  "files": [
+   "gun_1.mp3",
+   "gun_2.mp3",
+   "gun_3.mp3",
+   "gun_4.mp3"
+  ],
+  "gain": 0.73
+ },
+ "cannon": {
+  "files": [
+   "cannon_1.mp3",
+   "cannon_2.mp3",
+   "cannon_3.mp3"
+  ],
+  "gain": 0.94
+ },
+ "missile": {
+  "files": [
+   "missile_1.mp3",
+   "missile_2.mp3",
+   "missile_3.mp3"
+  ],
+  "gain": 0.8
+ },
+ "boom": {
+  "files": [
+   "boom_1.mp3",
+   "boom_2.mp3",
+   "boom_3.mp3",
+   "boom_4.mp3"
+  ],
+  "gain": 1.01
+ },
+ "crash": {
+  "files": [
+   "crash_1.mp3",
+   "crash_2.mp3",
+   "crash_3.mp3",
+   "crash_4.mp3"
+  ],
+  "gain": 0.8
+ },
+ "hit": {
+  "files": [
+   "hit_1.mp3",
+   "hit_2.mp3",
+   "hit_3.mp3",
+   "hit_4.mp3"
+  ],
+  "gain": 0.57
+ },
+ "clink": {
+  "files": [
+   "clink_1.mp3",
+   "clink_2.mp3",
+   "clink_3.mp3"
+  ],
+  "gain": 0.4
+ },
+ "collapse": {
+  "files": [
+   "collapse_1.mp3",
+   "collapse_2.mp3",
+   "collapse_3.mp3"
+  ],
+  "gain": 0.9
+ },
+ "tear": {
+  "files": [
+   "tear_1.mp3",
+   "tear_2.mp3",
+   "tear_3.mp3",
+   "tear_4.mp3"
+  ],
+  "gain": 0.72
+ },
+ "whistle": {
+  "files": [
+   "whistle_1.mp3",
+   "whistle_2.mp3",
+   "whistle_3.mp3"
+  ],
+  "gain": 0.64
+ },
+ "flyby": {
+  "files": [
+   "flyby_1.mp3",
+   "flyby_2.mp3",
+   "flyby_3.mp3"
+  ],
+  "gain": 0.7
+ },
+ "plasma": {
+  "files": [
+   "plasma_1.mp3",
+   "plasma_2.mp3",
+   "plasma_3.mp3"
+  ],
+  "gain": 0.69
+ },
+ "lob": {
+  "files": [
+   "lob_1.mp3",
+   "lob_2.mp3",
+   "lob_3.mp3"
+  ],
+  "gain": 0.68
+ },
+ "alarm": {
+  "files": [
+   "alarm_1.mp3",
+   "alarm_2.mp3",
+   "alarm_3.mp3"
+  ],
+  "gain": 0.55
+ },
+ "power": {
+  "files": [
+   "power_1.mp3",
+   "power_2.mp3",
+   "power_3.mp3"
+  ],
+  "gain": 0.72
+ },
+ "loop_rotor": {
+  "files": [
+   "loop_rotor.mp3"
+  ],
+  "gain": 0.6,
+  "loop": true
+ },
+ "loop_tank": {
+  "files": [
+   "loop_tank.mp3"
+  ],
+  "gain": 0.55,
+  "loop": true
+ },
+ "loop_turret": {
+  "files": [
+   "loop_turret.mp3"
+  ],
+  "gain": 0.35,
+  "loop": true
+ },
+ "loop_jet": {
+  "files": [
+   "loop_jet.mp3"
+  ],
+  "gain": 0.5,
+  "loop": true
+ },
+ "loop_wind": {
+  "files": [
+   "loop_wind.mp3"
+  ],
+  "gain": 0.45,
+  "loop": true
+ }
+}
