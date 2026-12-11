@@ -227,7 +227,7 @@ const DEFAULT_GFX = {
   shadowBias: -0.0005, shadowNormalBias: 0.5, shadowRange: 170,
   skyTop: '#2d6ad6', skyHorizon: '#bdd8f0', skyGround: '#6b6f68', stars: 0,
   fogSync: true, fogColor: '#bdd8f0', fogDensity: 0.0010,
-  flares: true, flareSize: 1, flareStrength: .9, flareTwinkle: .25, flareSpin: .6,
+  flares: true, flareSize: 1.7, flareStrength: 1, flareBoom: 1, flareTwinkle: .25, flareSpin: .6,
   starExtra: .6, starFx: false, starRays: 6, starAngle: 15, starLen: 2.2, starStrength: 1.3, starThr: 1.2, starDisp: .3, starSpin: .35, starTwinkle: .3, starCenter: .5,
   exposure: 1.0, toneMap: 'ACES', bloom: true, bloomStrength: 0.6, bloomRadius: 0.45, bloomThreshold: 0.9,
   dynLights: true, explLight: 1.0, explColor: '#ffa050', fireBright: 1.0, particles: 1.0,
@@ -275,7 +275,7 @@ const PRESETS = {
   'Tempestade': { baseColor: '#5a6470', baseInt: 0.3, skyLight: '#8a949e', groundLight: '#2a2a2a', hemiInt: 0.7, sunColor: '#c8d0d8', sunInt: 0.9, sunAz: 100, sunEl: 60, shadowStrength: 0.35, skyTop: '#3c434b', skyHorizon: '#78828c', skyGround: '#3a3d40', fogColor: '#6e7882', fogDensity: 0.0035, exposure: 0.95 },
   'Céu Ossari': { baseColor: '#3a1a4a', baseInt: 0.3, skyLight: '#b06aff', groundLight: '#103020', hemiInt: 0.7, sunColor: '#7dff9a', sunInt: 2.6, sunAz: 320, sunEl: 22, skyTop: '#1a0630', skyHorizon: '#c04aa0', skyGround: '#20102a', fogColor: '#7a3a8a', fogDensity: 0.0016, bloomStrength: 1.0, explColor: '#a0ff60', stars: 0.5 }
 };
-const KEEP_KEYS = ['turretEdge', 'edgeBand', 'edgeSpeed', 'flares', 'flareSize', 'flareStrength', 'flareTwinkle', 'flareSpin', 'starExtra', 'starSpin', 'starTwinkle', 'starCenter', 'starFx', 'starRays', 'starAngle', 'starLen', 'starStrength', 'starThr', 'starDisp', 'particles', 'sens', 'invertY', 'missionLighting', 'shadows', 'searchShadow', 'ctrl', 'aimAssist', 'padSens', 'wheelSens', 'ownFx', 'heliCam', 'mouseMode', 'cursorTurn', 'pbr', 'autoQ', 'groundK'];
+const KEEP_KEYS = ['flareBoom', 'turretEdge', 'edgeBand', 'edgeSpeed', 'flares', 'flareSize', 'flareStrength', 'flareTwinkle', 'flareSpin', 'starExtra', 'starSpin', 'starTwinkle', 'starCenter', 'starFx', 'starRays', 'starAngle', 'starLen', 'starStrength', 'starThr', 'starDisp', 'particles', 'sens', 'invertY', 'missionLighting', 'shadows', 'searchShadow', 'ctrl', 'aimAssist', 'padSens', 'wheelSens', 'ownFx', 'heliCam', 'mouseMode', 'cursorTurn', 'pbr', 'autoQ', 'groundK'];
 const easy = () => S.ctrl !== 'Clássico';
 const S = Object.assign({}, DEFAULT_GFX, PRESETS['Noite Ossari (retrô)'], { preset: 'Noite Ossari (retrô)' }, store.get('ch_gfx8', {}));
 
@@ -589,7 +589,7 @@ function makeFlareTex(seed, extra) {
 for (let i = 0; i < 10; i++) FLARE_TEX.push(makeFlareTex(i + 1, i % 3 === 2));
 const FLARES = []; let FLARES_DIRTY = true;
 function addFlare(o) {
-  const mat = new THREE.SpriteMaterial({ map: FLARE_TEX[FLARES.length % FLARE_TEX.length], color: new THREE.Color(o.color || '#ffffff'), transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, sizeAttenuation: false, fog: false, opacity: 0 });
+  const mat = new THREE.SpriteMaterial({ map: FLARE_TEX[FLARES.length % FLARE_TEX.length], color: new THREE.Color(o.color || '#ffffff').multiplyScalar(2.6), transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, sizeAttenuation: false, fog: false, opacity: 0 });
   const sp = new THREE.Sprite(mat); sp.renderOrder = 5; sp.layers.set(1); scene.add(sp);
   FLARES.push(Object.assign({ sp, ph: Math.random() * TAU, fq: 1.5 + Math.random() * 3, rot0: Math.random() * TAU, size: .16, str: 1 }, o));
 }
@@ -618,7 +618,7 @@ function updateFlares() {
     sp.visible = true;
     sp.position.copy(p).addScaledVector(toC, .7);                            // um pouco à frente da lâmpada (não corta no próprio poste)
     const tw = 1 - S.flareTwinkle * .5 * (1 + Math.sin(tm * f.fq + f.ph)) * (.6 + .4 * Math.sin(tm * f.fq * 2.3 + f.ph));
-    const df = clamp(Math.sqrt(90 / Math.max(dist, 1)), .35, 1.25);
+    const df = clamp(Math.sqrt(90 / Math.max(dist, 1)), .55, 1.3);
     const s = f.size * S.flareSize * df * (.75 + .25 * k) * tw;
     sp.scale.set(s, s, 1);
     sp.material.opacity = clamp(k * f.str * S.flareStrength * (.65 + .35 * tw), 0, 1);
@@ -2052,7 +2052,7 @@ function updateProjectiles(dt) {
         }
       }
     } else {
-      if (player && player.alive && segSphere(p.prev, p.pos, centerOf(player, _d), player.radius)) { impact(p, p.pos.clone()); damagePlayer(p.dmg); hit = true; }
+      if (player && player.alive && segSphere(p.prev, p.pos, centerOf(player, _d), player.radius)) { const hr = hitRate(); AU.rate = hr; impact(p, p.pos.clone()); AU.rate = 1; damagePlayer(p.dmg, hr); hit = true; }
       else for (const sv of aiVehicles()) if (segSphere(p.prev, p.pos, centerOf(sv, _d), sv.radius)) { impact(p, p.pos.clone()); hurtVehicle(sv, p.dmg); hit = true; break; }
     }
     // prédios (os do jogador causam 35% do dano na própria base) e ruínas com paredes internas
@@ -2185,8 +2185,21 @@ function fireball(at, size, colHex) {
   const R = size * 2.4;
   fx.push({ t: 0, dur: .55 + size * .1, update(t) { const e = 1 - Math.pow(1 - t, 3); m.scale.setScalar(R * (.25 + e)); m.material.uniforms.t.value = t * 2; m.material.uniforms.fade.value = Math.pow(1 - t, 1.6); m.position.y += .04 * size; }, end() { scene.remove(m); FB_POOL.push(m); } });
 }
+const BOOM_POOL = [];
+function boomStar(at, size, load) {
+  if (S.flares === false || !(S.flareBoom > 0) || load > 6) return;
+  const sp = BOOM_POOL.pop() || new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, sizeAttenuation: false, fog: false }));
+  sp.material.map = FLARE_TEX[Math.floor(Math.random() * FLARE_TEX.length)]; sp.material.color.set('#ffd9a0').multiplyScalar(3.2);
+  sp.material.rotation = Math.random() * TAU; sp.renderOrder = 6; sp.position.copy(at); scene.add(sp);
+  const dist = Math.max(8, at.distanceTo(camera.position)), base = clamp(.16 * Math.sqrt(size) * Math.sqrt(160 / dist), .08, .6) * S.flareBoom, r0 = sp.material.rotation, spin = (Math.random() - .5) * .8;
+  fx.push({ t: 0, dur: .45, update(k) { // pico rápido, raios esticam e somem enquanto a bola de fogo assume
+    const a = k < .12 ? k / .12 : Math.pow(1 - (k - .12) / .88, 1.8), s = base * (.7 + k * .9);
+    sp.scale.set(s, s, 1); sp.material.opacity = a; sp.material.rotation = r0 + k * spin; },
+    end() { scene.remove(sp); BOOM_POOL.push(sp); } });
+}
 function explode(pos, size, opt = {}) {
   const load = EXQ.n; EXQ.n += 1;
+  boomStar(pos, size, load);
   const q = 1 / (1 + load * .45);           // 1ª explosão: 100%; 5 juntas: ~35% dos efeitos cada
   const k = S.particles * q, at = pos.clone();
   const gameSize = size;
@@ -2352,11 +2365,16 @@ function updateVehDamage(dt) {
     }
   }
 }
-function damagePlayer(d) {
+// tiros tomados em sequência (até 0,8 s entre eles): cada um sobe 1 semitom, até 1 oitava
+function hitRate() {
+  const now = performance.now();
+  if (now - (G.hitLast || 0) > 30) { G.hitSeq = now - (G.hitLast || 0) < 800 ? Math.min(12, (G.hitSeq || 0) + 1) : 0; G.hitLast = now; }
+  return Math.pow(2, G.hitSeq / 12);
+}
+function damagePlayer(d, hr) {
   if (!player || !player.alive || G.state !== 'play') return;
   player.hp -= d; G.dmgFlash = Math.min(1, G.dmgFlash + d / 40);
-  { const now = performance.now(); G.hitSeq = now - (G.hitLast || 0) < 800 ? Math.min(12, (G.hitSeq || 0) + 1) : 0; G.hitLast = now;
-    AU.rate = Math.pow(2, G.hitSeq / 12); sfx('hit', .6); AU.rate = 1; }
+  AU.rate = hr || hitRate(); sfx('hit', .6); (G.hitLog || (G.hitLog = [])).push(+AU.rate.toFixed(3)); if (G.hitLog.length > 30) G.hitLog.shift(); AU.rate = 1;
   if (player.hp < player.maxHp * .25 && !G.alarmT) G.alarmT = .01;
   if (player.hp <= 0) {
     player.alive = false; player.hp = 0;
@@ -4568,6 +4586,7 @@ function buildGui() {
   fF.add(S, 'flareStrength', 0, 2, .01).name('Força');
   fF.add(S, 'flareTwinkle', 0, 1, .01).name('Cintilação');
   fF.add(S, 'flareSpin', 0, 2, .01).name('Giro com o ângulo');
+  fF.add(S, 'flareBoom', 0, 2.5, .01).name('Estrela das explosões');
   const fS = gui.addFolder('Filtro estrela de tela (antigo)'); fS.close();
   fS.add(S, 'starFx').name('Ligado').onChange(on);
   fS.add(S, 'starRays', 2, 16, 1).name('Número de raios').onChange(on);
@@ -4805,4 +4824,4 @@ frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); } }
 upgradeTextures();
 if (/[?&]bot=1/.test(location.search)) G.bot = true;
-window.__CH = { projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
+window.__CH = { damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
