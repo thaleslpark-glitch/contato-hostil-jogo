@@ -143,6 +143,11 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 <section id="sCampaign" class="screen hidden"><div class="col wide">
   <h2>Campanha</h2>
   <div class="seg"><button class="on">Ação</button><button disabled title="Em breve">Tática (em breve)</button></div>
+  <div id="diffBox" style="margin:8px 0 10px;padding:8px 12px;border:1px solid #2a4a50;border-radius:8px;background:#0b1a1ccc;font-size:13px;line-height:1.6">
+    <b>Dificuldade</b> <span id="diffLbl" style="opacity:.8"></span><br>
+    Auxiliares (IA) matam sozinhos: <b id="diffAllyV"></b><br><input id="diffAlly" type="range" min="0" max="90" step="5" style="width:100%">
+    Habilidade dos inimigos: <b id="diffEnemyV"></b><br><input id="diffEnemy" type="range" min="50" max="160" step="5" style="width:100%">
+  </div>
   <div id="campList"></div>
   <button class="btn" data-go="sMenu">Voltar</button>
 </div></section>

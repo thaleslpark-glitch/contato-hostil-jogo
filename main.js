@@ -861,13 +861,22 @@ function startLoops() {
 function playSample(name, v, sp) {
   const list = AU.buf[name]; if (!list || !list.length || S.realSfx === false) return false;
   const c = AU.ctx, s = c.createBufferSource(); s.buffer = list[Math.floor(Math.random() * list.length)];
-  s.playbackRate.value = (.94 + Math.random() * .12) * (AU.rate || 1);
+  s.playbackRate.value = ((AU.rate || 1) !== 1 ? 1 : .94 + Math.random() * .12) * (AU.rate || 1); // em sequência de dano: tom exato, sem variação aleatória
   const g = c.createGain(); g.gain.value = v * (AU.gainOf[name] || 1);
   s.connect(g).connect(sp.input); s.start(sp.t); return true;
 }
+// sons de interface/alerta nunca mudam de tom; os de tiro/impacto perto do jogador sobem junto com a sequência de dano
+function hitSeqOn() { return G.hitSeq > 0 && performance.now() - (G.hitLast || 0) < 800; }
+function hitPitched(fn) { if (!hitSeqOn() || (AU.rate || 1) !== 1) return fn(); AU.rate = Math.pow(2, G.hitSeq / 12); try { fn(); } finally { AU.rate = 1; } }
+const NO_HIT_PITCH = { gun: 1, beep: 1, alarm: 1, lock: 1, tick: 1, power: 1, collapse: 1, tear: 1, missile: 1, cannon: 1 };
 function sfx(name, vol = 1, where = 0) {
   if (G.mute) return;
   const c = AU.ctx; if (!c) return;
+  if ((AU.rate || 1) === 1 && G.hitSeq > 0 && !NO_HIT_PITCH[name] && performance.now() - (G.hitLast || 0) < 800 && player
+      && where && where.isVector3 && (name === 'flyby' || where.distanceTo(player.pos) < 60)) {
+    AU.rate = Math.pow(2, G.hitSeq / 12); try { return sfx(name, vol, where); } finally { AU.rate = 1; }
+  }
+  if (window.__SFXLOG && G.hitSeq > 0 && performance.now() - (G.hitLast || 0) < 800) window.__SFXLOG.push(name + ' ' + (AU.rate || 1).toFixed(2) + ' ' + (where && where.isVector3 && player ? Math.round(where.distanceTo(player.pos)) + 'm' : 'local'));
   const now = c.currentTime; if (SFX_GAP[name] && now - (AU.last[name] || 0) < SFX_GAP[name]) return; AU.last[name] = now;
   const sp = spatial(where, name === 'boom' || name === 'crash' || name === 'collapse');
   const v = vol * sp.att; if (v < 0.01) return;
@@ -879,7 +888,7 @@ function sfx(name, vol = 1, where = 0) {
   const noise = (type, f, q, dur, peak, a = .002, at = t, brown) => { const g = gain(); env(g, at, a, peak, dur); const fl = filt(type, f, q); nsrc(at, a + dur + .05, brown).connect(fl).connect(g).connect(out); return fl; };
   // sinos metálicos (parciais inarmônicas) para impactos
   const clang = (f, peak, dur, at = t) => { [1, 2.32, 4.25, 6.63, 8.9].forEach((k, i) => osc('sine', f * k * R(.98, 1.02), 0, dur / (1 + i * .5), peak / (1 + i * .8), .001, at)); };
-  const det = R(.92, 1.08);
+  const det = (AU.rate || 1) !== 1 ? 1 : R(.92, 1.08);
   if (name === 'gun') {
     noise('highpass', 4500, .7, .012, .5 * v);                         // estalo
     noise('bandpass', 1900 * det, 1.1, .07, .55 * v);                   // corpo
@@ -1670,14 +1679,15 @@ function fireForward(e, speed, dmg) {
   const dir = _a.clone(); dir.x += rand(-s, s); dir.y += rand(-s, s); dir.z += rand(-s, s); dir.normalize();
   spawnProjectile({ pos: from, vel: dir.multiplyScalar(speed).add(e.vel), owner: 'e', kind: 'plasma', dmg, life: 3.5 });
   FIRE.spawn(from.x, from.y, from.z, 0, 0, 0, .07, 3, 1, 5, .6, 3.6, 1, .1, .7, 1, 0, 0);
-  sfx('plasma', .9, from.clone());
+  if (player && e.pos.distanceTo(player.pos) < 300) hitPitched(() => sfx('plasma', .9, from.clone())); else sfx('plasma', .9, from.clone());
 }
 // curva de dificuldade: começa calma e esquenta com a missão, o tempo e as ondas (0,3 = calmo; 1,2 = inferno)
 function heat() {
   const m = G.mission; if (!m) return .5;
-  if (m.arcade) return clamp(.3 + (G.wave - 1) * .08 + G.time / 600, .3, 1.25);
+  const k = DIFF.enemy;
+  if (m.arcade) return clamp((.3 + (G.wave - 1) * .08 + G.time / 600) * k, .15, 1.25 * k);
   const idx = Math.max(0, MISSIONS.findIndex(x => x.id === m.id));
-  return clamp((m.heat ?? .3 + idx * .1) + G.time / 420, .3, 1.15);
+  return clamp(((m.heat ?? .3 + idx * .1) + G.time / 420) * k, .15, 1.15 * k);
 }
 function enemyFire(e, target, speed, dmg, kind = 'plasma') {
   if (G.state !== 'play') return;
@@ -1692,7 +1702,7 @@ function enemyFire(e, target, speed, dmg, kind = 'plasma') {
   const sp = target.isBuilding ? .012 : (.016 + .02 * (1.2 - h)) * (1 + dist / 260) * (1 + mv * .8);
   dir.x += rand(-sp, sp); dir.y += rand(-sp, sp); dir.z += rand(-sp, sp); dir.normalize();
   spawnProjectile({ pos: from.clone().addScaledVector(dir, e.radius), vel: dir.multiplyScalar(speed), owner: 'e', kind, dmg, life: 4 });
-  sfx('plasma', .9, from.clone());
+  if (target === player) hitPitched(() => sfx('plasma', .9, from.clone())); else sfx('plasma', .9, from.clone()); // tiros em você sobem de tom na sequência
 }
 function updateEnemy(e, dt) {
   e.t += dt;
@@ -3082,6 +3092,28 @@ function botStep(dt) {
 // a IA mata (10% = segura o fogo e deixa o resto para você; 100% = caçadora rápida, alcance e reflexos acima do humano).
 const AIM = Object.assign({ on: false, target: 1, pilot: true, speed: 1 }, store.get('ch_aimode', {}), { on: false });
 function saveAim() { store.set('ch_aimode', { target: AIM.target, pilot: AIM.pilot, speed: AIM.speed }); }
+// DIFICULDADE = quanto os auxiliares (IA) matam sozinhos + habilidade dos inimigos (as duas configuráveis)
+const DIFF = Object.assign({ ally: .5, enemy: 1 }, store.get('ch_diff') || {});
+function saveDiff() { store.set('ch_diff', { ally: DIFF.ally, enemy: DIFF.enemy }); }
+function diffName() { // nota: menos ajuda dos aliados e inimigos melhores = mais difícil
+  const x = (1 - DIFF.ally) * .5 + (DIFF.enemy - .5) / 1.1 * .5;
+  return x < .3 ? 'Recruta' : x < .45 ? 'Soldado' : x < .6 ? 'Veterano' : x < .75 ? 'Elite' : 'Pesadelo';
+}
+function renderDiff() {
+  if (!$('diffAlly')) return;
+  $('diffAlly').value = Math.round(DIFF.ally * 100); $('diffEnemy').value = Math.round(DIFF.enemy * 100);
+  $('diffAllyV').textContent = Math.round(DIFF.ally * 100) + '% dos inimigos';
+  $('diffEnemyV').textContent = Math.round(DIFF.enemy * 100) + '%' + (DIFF.enemy < .8 ? ' (lentos e imprecisos)' : DIFF.enemy > 1.2 ? ' (rápidos e certeiros)' : ' (normal)');
+  $('diffLbl').textContent = '· ' + diffName();
+}
+addEventListener('input', e => {
+  if (e.target.id === 'diffAlly') DIFF.ally = +e.target.value / 100;
+  else if (e.target.id === 'diffEnemy') DIFF.enemy = +e.target.value / 100; else return;
+  saveDiff(); renderDiff();
+});
+setTimeout(renderDiff, 0);
+// auxiliares seguram o tiro quando já passaram da meta (a não ser que a base esteja em perigo)
+function allyHold() { return !AIM.on && G.kills >= 4 && (G.supKills || 0) / G.kills > DIFF.ally + .06 && baseIntegrity() > .35; }
 function aiShare() { const k = G.kills || 0; return k ? ((G.supKills || 0) + (G.botKills || 0)) / k : 0; }
 function aiHold() { return AIM.on && G.kills >= 3 && aiShare() > AIM.target + .03; }
 function setAiMode(on) {
@@ -3364,14 +3396,14 @@ function shotHitsBase(a, b) {
   return false;
 }
 function supportStep(v, dt) {
-  const s = v.sup || (v.sup = { skill: playerLevel(v.kind), tgt: null, re: 0, err: V3(), errT: 0, burst: 0, rest: 0, mT: 2, adj: 0 });
+  const s = v.sup || (v.sup = { skill: AIM.on ? .4 + AIM.target * 1.6 : clamp(playerLevel(v.kind) * (.5 + DIFF.ally) + DIFF.ally * .6, .25, 2), tgt: null, re: 0, err: V3(), errT: 0, burst: 0, rest: 0, mT: 2, adj: 0 });
   const eff = G.mission && G.mission.remote ? (v.cls === 'turret' ? 1.1 : .9) : (AI_EFF[v.kind] || 1);
   if (v.cls === 'heli') heliEvade(v, s, dt);
   if (v.cls === 'tank') tankGuard(v, s, dt);
   // controle de participação: mira em 40% dos abates
   s.adj -= dt;
   if (s.adj <= 0) { s.adj = 3; const tot = G.kills; if (AIM.on) { if (tot >= 3) s.skill = clamp(s.skill + (AIM.target - aiShare()) * .8, .2, 2.2); }
-    else if (tot >= 3) { const share = (G.supKills || 0) / tot, rem = G.mission && G.mission.remote; s.skill = clamp(s.skill + ((rem ? .6 : .45) - share) * .6, .4, rem ? 1.35 : 1.15); } }
+    else if (tot >= 3) { const share = (G.supKills || 0) / tot; s.skill = clamp(s.skill + (DIFF.ally - share) * 1.2, .25, .9 + DIFF.ally * 1.6); } }
   const sk = s.skill, skE = Math.min(1, sk);
   const gp = _g.copy(v.pos); gp.y += v.def.cam.pivot;
   const rAir = (340 + 200 * sk) * (.6 + .4 * eff), rGround = (190 + 110 * sk) * (.6 + .4 * eff);
@@ -3415,7 +3447,7 @@ function supportStep(v, dt) {
   const over = _g2.copy(e.pos).sub(mz).setLength(e.pos.distanceTo(mz) + 45).add(mz);
   const blockedShot = shotHitsBase(mz, e.pos) || (!e.def.air || e.pos.y - heightAt(e.pos.x, e.pos.z) < 25) && shotHitsBase(mz, over) || (w0s > 0 && nearBase(e.pos, w0s + 2)) || (!e.def.air && nearBase(e.pos, 1.5) && mz.y < e.pos.y + 6); s.blocked = blockedShot ? (s.blocked || 0) + dt : 0; s.blockDir = blockedShot ? e.pos : null;
   if (blockedShot) s.re = Math.min(s.re, .1); // procura outro alvo logo
-  const firing = off < 3 * DEG && s.rest <= 0 && v.overT <= 0 && !blockedShot && !aiHold();
+  const firing = off < 3 * DEG && s.rest <= 0 && v.overT <= 0 && !blockedShot && !aiHold() && !allyHold();
   if (firing) {
     v.heat += dt; s.burst += dt;
     if (v.cool[0] <= 0) { v.cool[0] = 1 / (w0.rate * (.4 + .5 * sk) * eff); supFire(v, 0, null); }
@@ -3423,7 +3455,7 @@ function supportStep(v, dt) {
   } else v.heat = Math.max(0, v.heat - dt * 1.5);
   // SAM contra alvos aéreos resistentes ou drones mergulhando
   s.mT -= dt;
-  if (s.mT <= 0 && !aiHold() && (!blockedShot || s.blocked > .6) && !nearBase(e.pos, (v.def.weapons[1].splash || 0) + 3) && (e.def.air || v.cls !== 'turret') && (e.maxHp >= 60 || e.diving) && v.ammo[1] > 0 && off < 12 * DEG && v.cool[1] <= 0) { supFire(v, 1, e); s.mT = (5.5 - 3 * sk) / eff; v.cool[1] = 1 / v.def.weapons[1].rate; }
+  if (s.mT <= 0 && !aiHold() && !allyHold() && (!blockedShot || s.blocked > .6) && !nearBase(e.pos, (v.def.weapons[1].splash || 0) + 3) && (e.def.air || v.cls !== 'turret') && (e.maxHp >= 60 || e.diving) && v.ammo[1] > 0 && off < 12 * DEG && v.cool[1] <= 0) { supFire(v, 1, e); s.mT = (5.5 - 3 * sk) / eff; v.cool[1] = 1 / v.def.weapons[1].rate; }
 }
 // ---------- esquiva do helicóptero da IA
 // Vê os tiros inimigos que vêm na direção dele, espera um tempo de reação (menor quanto melhor o jogador joga
@@ -3449,7 +3481,7 @@ function tankGuard(v, s, dt) {
   }
 }
 const _up = new THREE.Vector3(0, 1, 0);
-function hunting(v) { return AIM.on && AIM.target >= .7 && v.sup && v.sup.tgt && v.sup.tgt.alive; }
+function hunting(v) { return (AIM.on ? AIM.target >= .7 : DIFF.ally >= .6 && G.kills >= 3 && (G.supKills || 0) / G.kills < DIFF.ally - .05) && v.sup && v.sup.tgt && v.sup.tgt.alive; }
 function heliEvade(v, s, dt) {
   const home = v.home || (v.home = v.pos.clone());
   if (hunting(v)) { const e = v.sup.tgt, d = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z); if (d > 140) { const k = Math.min(1, dt * .5); home.x += (e.pos.x - home.x) * k * (1 - 120 / d); home.z += (e.pos.z - home.z) * k * (1 - 120 / d); } }
@@ -4824,4 +4856,4 @@ frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); } }
 upgradeTextures();
 if (/[?&]bot=1/.test(location.search)) G.bot = true;
-window.__CH = { damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
+window.__CH = { DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
