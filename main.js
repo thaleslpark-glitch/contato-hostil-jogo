@@ -587,7 +587,7 @@ function makeFlareTex(seed, extra) {
   const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 4; return tx;
 }
 for (let i = 0; i < 10; i++) FLARE_TEX.push(makeFlareTex(i + 1, i % 3 === 2));
-const FLARES = [];
+const FLARES = []; let FLARES_DIRTY = true;
 function addFlare(o) {
   const mat = new THREE.SpriteMaterial({ map: FLARE_TEX[FLARES.length % FLARE_TEX.length], color: new THREE.Color(o.color || '#ffffff'), transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, sizeAttenuation: false, fog: false, opacity: 0 });
   const sp = new THREE.Sprite(mat); sp.renderOrder = 5; sp.layers.set(1); scene.add(sp);
@@ -595,13 +595,14 @@ function addFlare(o) {
 }
 function clearFlares() { for (const f of FLARES) { scene.remove(f.sp); f.sp.material.dispose(); } FLARES.length = 0; }
 function buildFlares() {
-  clearFlares();
-  for (const h of LAMP_HEADS) { const a = h.a; addFlare({ color: '#ffd9a8', pos: o => h.g.localToWorld(o.set(0, 8.95, 0)), dir: o => o.set(-Math.cos(a) * .35, -1, -Math.sin(a) * .35).normalize(), c0: Math.cos(105 * DEG), c1: Math.cos(45 * DEG), alive: () => h.prop.alive && h.g.parent && S.lampInt > 0, size: .13 }); }
+  clearFlares(); FLARES_DIRTY = false;
+  for (const h of LAMP_HEADS) { const a = h.a; addFlare({ color: '#ffd9a8', pos: o => h.g.localToWorld(o.set(0, 8.95, 0)), dir: o => o.set(-Math.cos(a) * .35, -1, -Math.sin(a) * .35).normalize(), c0: Math.cos(150 * DEG), c1: Math.cos(60 * DEG), kMin: .45, alive: () => h.prop.alive && h.g.parent && S.lampInt > 0, size: .13 }); }
   COLOR_LIGHTS.forEach((l, i) => addFlare({ color: '#' + l.color.getHexString(), live: l, pos: o => o.copy(l.position), dir: null, alive: () => !l.userData.dead && l.intensity > 0, size: .15, str: .8 }));
-  for (const h of VEH_LIGHTS) addFlare({ color: '#fff2dc', live: h.L, pos: o => h.L.getWorldPosition(o), dir: o => { h.L.target.getWorldPosition(_fl2); return o.copy(_fl2).sub(h.L.getWorldPosition(_fl3)).normalize(); }, c0: Math.cos(h.L.angle * 2.2), c1: Math.cos(h.L.angle * .6), alive: () => !h.dead && h.L.intensity > 0 && h.v !== player, size: h.kind === 'tower' ? .24 : .12 }); // as do próprio veículo não (ficariam coladas na câmera)
+  for (const h of VEH_LIGHTS) addFlare({ color: '#fff2dc', live: h.L, pos: o => h.L.getWorldPosition(o), dir: o => { h.L.target.getWorldPosition(_fl2); return o.copy(_fl2).sub(h.L.getWorldPosition(_fl3)).normalize(); }, c0: Math.cos(Math.min(2.4, h.L.angle * 5)), c1: Math.cos(h.L.angle * 1.2), kMin: .3, alive: () => !h.dead && h.L.intensity > 0 && h.v !== player, size: h.kind === 'tower' ? .24 : .12 }); // as do próprio veículo não (ficariam coladas na câmera)
 }
 const _fl1 = new THREE.Vector3(), _fl2 = new THREE.Vector3(), _fl3 = new THREE.Vector3(), _fl4 = new THREE.Vector3(), _fl5 = new THREE.Vector3();
 function updateFlares() {
+  if (FLARES_DIRTY && LAMP_HEADS.length) buildFlares();
   if (!FLARES.length) return;
   const on = S.flares !== false, tm = performance.now() / 1000;
   camera.getWorldDirection(_fl5);
@@ -612,7 +613,7 @@ function updateFlares() {
     // fora da tela ou atrás da câmera
     if (_fl5.dot(toC) > -.05) { sp.visible = false; continue; }
     let k = 1;
-    if (f.dir) { const d = f.dir(_fl2).dot(toC); k = smooth(f.c0, f.c1, d); }   // só quando a luz aponta para a câmera
+    if (f.dir) { const d = f.dir(_fl2).dot(toC); k = smooth(f.c0, f.c1, d); if (d > f.c0 && f.kMin) k = Math.max(k, f.kMin); }   // só quando a luz aponta para a câmera
     if (k < .02) { sp.visible = false; continue; }
     sp.visible = true;
     sp.position.copy(p).addScaledVector(toC, .7);                            // um pouco à frente da lâmpada (não corta no próprio poste)
@@ -860,7 +861,7 @@ function startLoops() {
 function playSample(name, v, sp) {
   const list = AU.buf[name]; if (!list || !list.length || S.realSfx === false) return false;
   const c = AU.ctx, s = c.createBufferSource(); s.buffer = list[Math.floor(Math.random() * list.length)];
-  s.playbackRate.value = .94 + Math.random() * .12;
+  s.playbackRate.value = (.94 + Math.random() * .12) * (AU.rate || 1);
   const g = c.createGain(); g.gain.value = v * (AU.gainOf[name] || 1);
   s.connect(g).connect(sp.input); s.start(sp.t); return true;
 }
@@ -874,7 +875,7 @@ function sfx(name, vol = 1, where = 0) {
   const t = sp.t, out = sp.input, R = (a, b) => a + Math.random() * (b - a);
   const filt = (type, f, q = 1) => { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
   const gain = () => c.createGain();
-  const osc = (type, f0, f1, dur, peak, a = .002, at = t) => { const o = c.createOscillator(); o.type = type; o.frequency.setValueAtTime(f0, at); if (f1) o.frequency.exponentialRampToValueAtTime(f1, at + dur); const g = gain(); env(g, at, a, peak, dur); o.connect(g).connect(out); o.start(at); o.stop(at + a + dur + .05); return o; };
+  const osc = (type, f0, f1, dur, peak, a = .002, at = t) => { const o = c.createOscillator(); o.type = type; const pr = AU.rate || 1; f0 *= pr; if (f1) f1 *= pr; o.frequency.setValueAtTime(f0, at); if (f1) o.frequency.exponentialRampToValueAtTime(f1, at + dur); const g = gain(); env(g, at, a, peak, dur); o.connect(g).connect(out); o.start(at); o.stop(at + a + dur + .05); return o; };
   const noise = (type, f, q, dur, peak, a = .002, at = t, brown) => { const g = gain(); env(g, at, a, peak, dur); const fl = filt(type, f, q); nsrc(at, a + dur + .05, brown).connect(fl).connect(g).connect(out); return fl; };
   // sinos metálicos (parciais inarmônicas) para impactos
   const clang = (f, peak, dur, at = t) => { [1, 2.32, 4.25, 6.63, 8.9].forEach((k, i) => osc('sine', f * k * R(.98, 1.02), 0, dur / (1 + i * .5), peak / (1 + i * .8), .001, at)); };
@@ -1029,6 +1030,7 @@ function disposeWorld() {
   world = null; buildings.length = 0; animators.length = 0;
 }
 function buildWorld(R) {
+  FLARES_DIRTY = true;
   disposeWorld();
   region = R; SEED = R.seed;
   world = new THREE.Group(); scene.add(world);
@@ -1465,6 +1467,7 @@ const MAKE = { aadrone: mkTurret, turret: mkTurret, tank: mkTank, heli: mkHeli, 
 let player = null;
 const vehicles = [];
 function createVehicle(kind) {
+  FLARES_DIRTY = true;
   const m = MAKE[kind](); shadowAll(m.g);
   const [px, pz, yaw] = PADS[kind];
   const def0 = VEH[kind], cls = def0.cls || kind;
@@ -1938,7 +1941,7 @@ function damageEnemy(e, dmg, src) {
   if (e.hp <= 0) killEnemy(e);
 }
 function killEnemy(e) {
-  G.score += e.def.score; G.kills++; if (e.lastSrc === 'sup') { G.supKills = (G.supKills || 0) + 1; if (G.ai && G.ai[e.lastSrcV]) G.ai[e.lastSrcV].kills++; } else if (player && !G.bot) vstat(player.kind).kills++;
+  G.score += e.def.score; G.kills++; if (e.lastSrc === 'sup') { G.supKills = (G.supKills || 0) + 1; if (G.ai && G.ai[e.lastSrcV]) G.ai[e.lastSrcV].kills++; } else if (player && !G.bot) vstat(player.kind).kills++; else if (G.bot) G.botKills = (G.botKills || 0) + 1;
   if (e.convoy && G.convoyLeft > 0 && --G.convoyLeft === 0) { G.score += 1500; radio('Comboio inteiro destruído! +1500 pontos e um bônus.'); sfx('power', 1); spawnEnemy('power', { pos: e.pos.clone().setY(heightAt(e.pos.x, e.pos.z) + 8), ptype: pick(Object.keys(POWERS)) }); }
   onKill(e);
   if (G.lock === e) { G.lock = null; G.locked = false; G.lockP = 0; }
@@ -2329,7 +2332,8 @@ function updateVehDamage(dt) {
 function damagePlayer(d) {
   if (!player || !player.alive || G.state !== 'play') return;
   player.hp -= d; G.dmgFlash = Math.min(1, G.dmgFlash + d / 40);
-  sfx('hit', .9);
+  { const now = performance.now(); G.hitSeq = now - (G.hitLast || 0) < 800 ? Math.min(12, (G.hitSeq || 0) + 1) : 0; G.hitLast = now;
+    AU.rate = Math.pow(2, G.hitSeq / 12); sfx('hit', .6); AU.rate = 1; }
   if (player.hp < player.maxHp * .25 && !G.alarmT) G.alarmT = .01;
   if (player.hp <= 0) {
     player.alive = false; player.hp = 0;
@@ -2701,7 +2705,7 @@ addEventListener('keydown', e => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
   keys[e.code] = true;
   if (e.code === 'KeyG') toggleGfx();
-  if (e.code === 'F8') { setBot(!G.bot); e.preventDefault(); }
+  if (e.code === 'F8') { setAiMode(!AIM.on); e.preventDefault(); }
   if (e.code === 'F9') { exportTele(); e.preventDefault(); }
   if (G.state !== 'play') return;
   // guia aberto: só Enter/Espaço/Esc fecham; nada mais muda o jogo
@@ -2877,7 +2881,7 @@ const VEH_HELP = { aadrone: 'Mouse mira (bordas giram) · esq. canhão estilhaç
 function vehPanelEl() {
   let el = $('vehPanel'); if (el) return el;
   el = document.createElement('div'); el.id = 'vehPanel';
-  el.style.cssText = 'position:fixed;left:50%;top:8px;transform:translateX(-50%);display:none;flex-wrap:wrap;justify-content:center;max-width:94vw;gap:6px;z-index:6;font:12px system-ui;color:#dff;';
+  el.style.cssText = 'position:fixed;right:10px;top:178px;display:none;flex-direction:column;align-items:flex-end;gap:4px;z-index:6;font:12px system-ui;color:#dff;';
   document.body.appendChild(el);
   el.addEventListener('mousedown', e => { const b = e.target.closest('[data-k]'); if (b) { switchByKey(+b.dataset.k); e.stopPropagation(); e.preventDefault(); } });
   return el;
@@ -3003,6 +3007,48 @@ function botStep(dt) {
   // mísseis: segura até TRAVAR e solta (alvos grandes ou longe)
   const want = fight && e && (e.kind === 'bomber' || e.kind === 'dropship' || e.kind === 'fighter' || e.pos.distanceTo(v.pos) > 300);
   if (want && !G.locked && err < 6 * DEG) mouse.b2 = true; else if (G.locked && mouse.b2) mouse.b2 = false; else if (!want) mouse.b2 = false;
+}
+// ============================================================ MODO IA (testes): botão na tela de jogo
+// Liga a IA pilotando o seu veículo + todos os outros veículos da fase. "Meta de abates" escolhe quantos % dos inimigos
+// a IA mata (10% = segura o fogo e deixa o resto para você; 100% = caçadora rápida, alcance e reflexos acima do humano).
+const AIM = Object.assign({ on: false, target: 1, pilot: true, speed: 1 }, store.get('ch_aimode', {}), { on: false });
+function saveAim() { store.set('ch_aimode', { target: AIM.target, pilot: AIM.pilot, speed: AIM.speed }); }
+function aiShare() { const k = G.kills || 0; return k ? ((G.supKills || 0) + (G.botKills || 0)) / k : 0; }
+function aiHold() { return AIM.on && G.kills >= 3 && aiShare() > AIM.target + .03; }
+function setAiMode(on) {
+  AIM.on = !!on; setBot(AIM.on && AIM.pilot);
+  for (const v of vehicles) if (v.sup) v.sup.skill = AIM.on ? .4 + AIM.target * 1.6 : playerLevel(v.kind);
+  radio(AIM.on ? 'MODO IA ligado: meta ' + Math.round(AIM.target * 100) + '% dos inimigos.' : 'Modo IA desligado.'); renderAiPanel();
+}
+function aiPanelEl() {
+  let el = $('aiPanel'); if (el) return el;
+  el = document.createElement('div'); el.id = 'aiPanel';
+  el.style.cssText = 'position:fixed;right:10px;top:132px;z-index:7;font:12px system-ui;color:#dff;background:#071418d9;border:1px solid #3a6a70;border-radius:6px;padding:6px 8px;min-width:150px;user-select:none';
+  document.body.appendChild(el);
+  ['mousedown', 'mouseup', 'click', 'wheel'].forEach(ev => el.addEventListener(ev, e => e.stopPropagation()));
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-ai]'); if (!b) return; const a = b.dataset.ai;
+    if (a === 'toggle') setAiMode(!AIM.on);
+    if (a === 'pilot') { AIM.pilot = !AIM.pilot; if (AIM.on) setBot(AIM.pilot); saveAim(); }
+    if (a.startsWith('sp')) { AIM.speed = +a.slice(2); saveAim(); }
+    if (a === 'open') G.aiOpen = !G.aiOpen;
+    renderAiPanel();
+  });
+  el.addEventListener('input', e => { if (e.target.id === 'aiTgt') { AIM.target = +e.target.value / 100; saveAim(); for (const v of vehicles) if (v.sup && AIM.on) v.sup.skill = .4 + AIM.target * 1.6; renderAiPanel(true); } });
+  return el;
+}
+function renderAiPanel(onlyStats) {
+  const el = aiPanelEl(); const show = G.state === 'play';
+  el.style.display = show ? 'block' : 'none'; if (!show) return;
+  const k = G.kills || 0, sup = G.supKills || 0, bot = G.botKills || 0, you = Math.max(0, k - sup - bot), left = enemies.filter(e => e.alive && e.hostile && !e.dying).length;
+  const pc = n => k ? Math.round(n / k * 100) + '%' : '—';
+  const stats = `<div id="aiStats" style="font-size:11px;margin-top:4px;line-height:1.45">IA matou <b style="color:#6fe">${pc(sup + bot)}</b> (${sup + bot}/${k})<br>apoio ${pc(sup)} · piloto IA ${pc(bot)} · você ${pc(you)}<br>inimigos vivos: ${left}${aiHold() ? '<br><span style="color:#fc4">segurando o fogo (meta atingida)</span>' : ''}</div>`;
+  if (onlyStats && $('aiStats')) { $('aiStats').outerHTML = stats; $('aiTgtV').textContent = Math.round(AIM.target * 100) + '%'; return; }
+  const btn = (a, txt, on) => `<span data-ai="${a}" style="cursor:pointer;display:inline-block;padding:2px 6px;margin:2px 2px 0 0;border:1px solid ${on ? '#6fe' : '#3a6a70'};border-radius:4px;background:${on ? '#0b3a2a' : 'transparent'}">${txt}</span>`;
+  el.innerHTML = `<div>${btn('toggle', AIM.on ? '🤖 MODO IA: LIGADO' : '🤖 Modo IA', AIM.on)}${btn('open', G.aiOpen ? '▲' : '▼', false)}</div>` + (G.aiOpen || AIM.on ? `
+    <div style="margin-top:5px">Meta de abates da IA: <b id="aiTgtV">${Math.round(AIM.target * 100)}%</b><br><input id="aiTgt" type="range" min="10" max="100" step="5" value="${Math.round(AIM.target * 100)}" style="width:140px"></div>
+    <div>${btn('pilot', 'IA pilota meu veículo', AIM.pilot)}</div>
+    <div>Velocidade: ${btn('sp1', '1×', AIM.speed === 1)}${btn('sp2', '2×', AIM.speed === 2)}${btn('sp4', '4×', AIM.speed === 4)}</div>` + stats : '');
 }
 function setBot(on) {
   G.bot = !!on; if (!G.bot) { mouse.b0 = mouse.b2 = false; for (const k of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) keys[k] = false; }
@@ -3231,7 +3277,7 @@ function exportTele() {
 const AI_EFF = { turret: 1, tank: .6, heli: .55 }; // a torreta é a melhor defesa da base
 function aiVehicles() {
   const m = G.mission; if (!m) return [];
-  return vehicles.filter(v => v !== player && v.alive && (m.remote || m.support === v.kind));
+  return vehicles.filter(v => v !== player && v.alive && (m.remote || m.support === v.kind || AIM.on));
 }
 function supportVehicle() { const l = aiVehicles(); return l.find(v => v.cls === 'turret') || l[0] || null; }
 // a linha de tiro passa por algum prédio da base? (não atira através das próprias construções)
@@ -3255,13 +3301,14 @@ function supportStep(v, dt) {
   if (v.cls === 'tank') tankGuard(v, s, dt);
   // controle de participação: mira em 40% dos abates
   s.adj -= dt;
-  if (s.adj <= 0) { s.adj = 3; const tot = G.kills; if (tot >= 3) { const share = (G.supKills || 0) / tot, rem = G.mission && G.mission.remote; s.skill = clamp(s.skill + ((rem ? .6 : .45) - share) * .6, .4, rem ? 1.35 : 1.15); } }
-  const sk = s.skill;
+  if (s.adj <= 0) { s.adj = 3; const tot = G.kills; if (AIM.on) { if (tot >= 3) s.skill = clamp(s.skill + (AIM.target - aiShare()) * .8, .2, 2.2); }
+    else if (tot >= 3) { const share = (G.supKills || 0) / tot, rem = G.mission && G.mission.remote; s.skill = clamp(s.skill + ((rem ? .6 : .45) - share) * .6, .4, rem ? 1.35 : 1.15); } }
+  const sk = s.skill, skE = Math.min(1, sk);
   const gp = _g.copy(v.pos); gp.y += v.def.cam.pivot;
   const rAir = (340 + 200 * sk) * (.6 + .4 * eff), rGround = (190 + 110 * sk) * (.6 + .4 * eff);
   s.re -= dt;
   if (s.re <= 0 || !s.tgt || !s.tgt.alive || s.tgt.dying) {
-    s.re = .9 - .55 * sk; // tempo de reação
+    s.re = Math.max(.05, .9 - .55 * sk); // tempo de reação
     let best = null, bs = Infinity;
     for (const e of enemies) {
       if (!e.alive || e.dying || !e.hostile) continue;
@@ -3281,7 +3328,7 @@ function supportStep(v, dt) {
   // mira: antecipação + erro que diminui com a habilidade (renovado a cada 0,5 s, como a mão de um atirador)
   const w0 = v.def.weapons[0];
   const lp = leadPoint(e, gp, w0.speed, null, _e);
-  s.errT -= dt; if (s.errT <= 0) { s.errT = .5; const d = lp.distanceTo(gp); s.err.randomDirection().multiplyScalar((1 - sk) * d * .03 + 1 + (1 - sk) * 3); }
+  s.errT -= dt; if (s.errT <= 0) { s.errT = .5; const d = lp.distanceTo(gp); s.err.randomDirection().multiplyScalar((1 - skE) * d * .03 + Math.max(.2, 1 - (sk - 1)) + (1 - skE) * 3); }
   lp.add(s.err);
   const [ty, tp] = anglesTo(gp, lp);
   const rate = .45 + .55 * sk;
@@ -3299,15 +3346,15 @@ function supportStep(v, dt) {
   const over = _g2.copy(e.pos).sub(mz).setLength(e.pos.distanceTo(mz) + 45).add(mz);
   const blockedShot = shotHitsBase(mz, e.pos) || (!e.def.air || e.pos.y - heightAt(e.pos.x, e.pos.z) < 25) && shotHitsBase(mz, over) || (w0s > 0 && nearBase(e.pos, w0s + 2)) || (!e.def.air && nearBase(e.pos, 1.5) && mz.y < e.pos.y + 6); s.blocked = blockedShot ? (s.blocked || 0) + dt : 0; s.blockDir = blockedShot ? e.pos : null;
   if (blockedShot) s.re = Math.min(s.re, .1); // procura outro alvo logo
-  const firing = off < 3 * DEG && s.rest <= 0 && v.overT <= 0 && !blockedShot;
+  const firing = off < 3 * DEG && s.rest <= 0 && v.overT <= 0 && !blockedShot && !aiHold();
   if (firing) {
     v.heat += dt; s.burst += dt;
     if (v.cool[0] <= 0) { v.cool[0] = 1 / (w0.rate * (.4 + .5 * sk) * eff); supFire(v, 0, null); }
-    if (s.burst > 1.2 + 2.5 * sk || v.heat > AA.heatMax * .8) { s.burst = 0; s.rest = 1.4 - .8 * sk; }
+    if (s.burst > 1.2 + 2.5 * sk || v.heat > AA.heatMax * .8) { s.burst = 0; s.rest = Math.max(.15, 1.4 - .8 * sk); }
   } else v.heat = Math.max(0, v.heat - dt * 1.5);
   // SAM contra alvos aéreos resistentes ou drones mergulhando
   s.mT -= dt;
-  if (s.mT <= 0 && (!blockedShot || s.blocked > .6) && !nearBase(e.pos, (v.def.weapons[1].splash || 0) + 3) && (e.def.air || v.cls !== 'turret') && (e.maxHp >= 60 || e.diving) && v.ammo[1] > 0 && off < 12 * DEG && v.cool[1] <= 0) { supFire(v, 1, e); s.mT = (5.5 - 3 * sk) / eff; v.cool[1] = 1 / v.def.weapons[1].rate; }
+  if (s.mT <= 0 && !aiHold() && (!blockedShot || s.blocked > .6) && !nearBase(e.pos, (v.def.weapons[1].splash || 0) + 3) && (e.def.air || v.cls !== 'turret') && (e.maxHp >= 60 || e.diving) && v.ammo[1] > 0 && off < 12 * DEG && v.cool[1] <= 0) { supFire(v, 1, e); s.mT = (5.5 - 3 * sk) / eff; v.cool[1] = 1 / v.def.weapons[1].rate; }
 }
 // ---------- esquiva do helicóptero da IA
 // Vê os tiros inimigos que vêm na direção dele, espera um tempo de reação (menor quanto melhor o jogador joga
@@ -3320,6 +3367,7 @@ function pickSeq() { // amostragem de Thompson simples: sucesso/tentativas com r
 }
 function learnSeq(k, ok) { const r = HMEM.seq[k] ||= [1, 2]; r[1]++; if (ok) r[0]++; if (r[1] > 60) { r[0] *= .5; r[1] *= .5; } HMEM.dodges++; if (ok) HMEM.ok++; if (HMEM.dodges % 10 === 0) store.set('ch_heli_ai', HMEM); }
 function tankGuard(v, s, dt) {
+  if (hunting(v) && !v.sup.tgt.def.air) { const e = v.sup.tgt, d = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z); if (d > 120) s.guard = V3(e.pos.x - (e.pos.x - v.pos.x) / d * 100, 0, e.pos.z - (e.pos.z - v.pos.z) / d * 100); }
   if (!s.guard) { const az = (pick(G.groundDirs || [0]) + rand(-12, 12)) * DEG; s.guard = V3(Math.sin(az) * 118, 0, Math.cos(az) * 118); }
   const dx = s.guard.x - v.pos.x, dz = s.guard.z - v.pos.z, d = Math.hypot(dx, dz);
   if (d > 3) {
@@ -3332,8 +3380,10 @@ function tankGuard(v, s, dt) {
   }
 }
 const _up = new THREE.Vector3(0, 1, 0);
+function hunting(v) { return AIM.on && AIM.target >= .7 && v.sup && v.sup.tgt && v.sup.tgt.alive; }
 function heliEvade(v, s, dt) {
   const home = v.home || (v.home = v.pos.clone());
+  if (hunting(v)) { const e = v.sup.tgt, d = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z); if (d > 140) { const k = Math.min(1, dt * .5); home.x += (e.pos.x - home.x) * k * (1 - 120 / d); home.z += (e.pos.z - home.z) * k * (1 - 120 / d); } }
   let gy = heliGround(v) + 30;
   if (s.blocked > .25 && s.blockDir) { // linha de tiro bloqueada pela base: sobe e contorna pelo lado
     gy += Math.min(28, s.blocked * 18);
@@ -3562,6 +3612,7 @@ function acquireMissileTarget(from, dir, cone, range) {
 }
 function fire(v, wi) {
   const w = v.def.weapons[wi];
+  if (G.bot && aiHold()) return;
   if (v.cool[wi] > 0) return;
   if (w.ammo !== undefined && v.ammo[wi] <= 0) return;
   v.cool[wi] = 1 / w.rate;
@@ -3891,12 +3942,12 @@ function startMission(m, arcadeVeh) {
   if (m.arcade) G.arcadeVeh = arcadeVeh;
   player = vehicles[0]; G.shake = 0;
   buildFlares();
-  setupCorridors(m.arcade ? { dirs: 3 } : m); G.vehPanel = false; setTimeout(renderVehPanel, 0);
+  setupCorridors(m.arcade ? { dirs: 3 } : m); G.vehPanel = false; setTimeout(() => { renderVehPanel(); renderAiPanel(); if (AIM.on) setAiMode(true); }, 0);
   objectives = m.objectives.map(o => Object.assign({}, o, { prog: 0, done: false, idx: 0 }));
   waveIdx = 0; waveDelay = 0; hintIdx = 0;
   G.zoom = 1; G.locked = false; G.lockP = 0; G.holding = false; G.autoAim = false; G.autoTgt = null; G.camInit = false; G.guide = false; G.eDmg = 1; G.eRate = 1; G.convoyLeft = 0; skyFade = null;
   $('guide').style.display = 'none';
-  Object.assign(G, { vs: {}, ai: {}, ff: {}, supKills: 0, curSrc: null, state: 'play', paused: false, time: 0, score: 0, kills: 0, shots: 0, hits: 0, lock: null, failT: 0, winT: 0, dmgFlash: 0, wave: 0, alarmT: 0, ended: false });
+  Object.assign(G, { warnStep: 0, botKills: 0, vs: {}, ai: {}, ff: {}, supKills: 0, curSrc: null, state: 'play', paused: false, time: 0, score: 0, kills: 0, shots: 0, hits: 0, lock: null, failT: 0, winT: 0, dmgFlash: 0, wave: 0, alarmT: 0, ended: false });
   if (m.arcade) G.mission = Object.assign({}, m, { vehicles: list });
   camera.position.copy(player.pos).add(_a.set(0, 10, -20));
   showScreen(null); $('hud').classList.remove('hidden');
@@ -4232,36 +4283,59 @@ function updateHud(dt) {
   } else tip.style.display = 'none';
   drawRadar();
 }
+// ---------- aviso de aproximação: faixa de 180 m antes do alcance de tiro
+// cada inimigo que entra na faixa dá um bipe suave; ao chegar a 5, 10, 15… inimigos na faixa/alcance, alerta maior
+const WARN_M = 180;
+function playerReach(v) { const w0 = v.def.weapons[0]; return w0.range || Math.min(500, (w0.speed || 400) * .85); }
+function approachAlerts(dt) {
+  const v = player; if (!v || !v.alive || G.state !== 'play') return;
+  const reach = playerReach(v), lim = reach + WARN_M; let n = 0;
+  G.beepT = Math.max(0, (G.beepT || 0) - dt);
+  for (const e of enemies) {
+    if (!e.alive || e.dying || !e.hostile) continue;
+    const d = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z);
+    if (d < lim) { n++; if (!e.warned) { e.warned = true; if (G.beepT <= 0) { sfx('beep', .12); G.beepT = .3; } } }
+  }
+  const step = Math.floor(n / 5) * 5;
+  if (step >= 5 && step > (G.warnStep || 0)) { sfx('alarm', Math.min(1, .3 + step / 40)); radio('⚠ ' + n + ' inimigos chegando ao alcance de tiro!'); }
+  G.warnStep = step;
+}
 function drawRadar() {
-  const v = player, c = rctx, W = radarCv.width, R = W / 2, range = 800;
+  // Radar fiel: escala em raiz quadrada (perto = mais detalhe), anéis com a distância real, anel amarelo = alcance
+  // de tiro do veículo atual. Inimigo dentro do alcance = cheio; fora = vazado; além do radar = seta na borda.
+  const v = player, c = rctx, W = radarCv.width, K = W / 120, R = W / 2 - 4 * K, range = 1000;
+  const reach = playerReach(v);
+  const sc = d => R * Math.sqrt(Math.min(d, range) / range);
   c.clearRect(0, 0, W, W);
-  c.save(); c.translate(R, R);
-  c.strokeStyle = 'rgba(168,255,207,.25)'; c.lineWidth = 2;
-  for (const r of [.33, .66, 1]) { c.beginPath(); c.arc(0, 0, R * r - 2, 0, TAU); c.stroke(); }
-  c.beginPath(); c.moveTo(-R, 0); c.lineTo(R, 0); c.moveTo(0, -R); c.lineTo(0, R); c.stroke();
+  c.save(); c.translate(W / 2, W / 2);
+  c.font = (8 * K) + 'px system-ui'; c.textAlign = 'center';
+  for (const m of [100, 300, 600, 1000]) { c.strokeStyle = 'rgba(168,255,207,.22)'; c.lineWidth = 1.5 * K; c.beginPath(); c.arc(0, 0, sc(m), 0, TAU); c.stroke(); c.fillStyle = 'rgba(168,255,207,.55)'; c.fillText(m >= 1000 ? '1 km' : m, 0, -sc(m) + 8 * K); }
+  { const r0 = sc(reach), r1 = sc(reach + WARN_M); c.fillStyle = 'rgba(255,170,60,.10)'; c.beginPath(); c.arc(0, 0, r1, 0, TAU); c.arc(0, 0, r0, 0, TAU, true); c.fill(); }
+  c.strokeStyle = 'rgba(255,214,107,.7)'; c.setLineDash([4 * K, 3 * K]); c.lineWidth = 1.5 * K; c.beginPath(); c.arc(0, 0, sc(reach), 0, TAU); c.stroke(); c.setLineDash([]);
+  // cone de visão da câmera
+  const hf = Math.atan(Math.tan(camera.fov * DEG / 2) * camera.aspect);
+  c.fillStyle = 'rgba(168,255,207,.07)'; c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R, -Math.PI / 2 - hf, -Math.PI / 2 + hf); c.fill();
   const yaw = v.aimYaw;
   const toR = (p) => {
-    const dx = p.x - v.pos.x, dz = p.z - v.pos.z;
-    // tela: frente para cima, direita = direita
-    const fx = dx * Math.sin(yaw) + dz * Math.cos(yaw);
-    const rx = -(dx * Math.cos(yaw) - dz * Math.sin(yaw));
-    let x = rx / range * R, y = -fx / range * R;
-    const d = Math.hypot(x, y); if (d > R - 8) { x *= (R - 8) / d; y *= (R - 8) / d; }
-    return [x, y];
+    const dx = p.x - v.pos.x, dz = p.z - v.pos.z, d = Math.hypot(dx, dz) || 1;
+    const fx = dx * Math.sin(yaw) + dz * Math.cos(yaw), rx = -(dx * Math.cos(yaw) - dz * Math.sin(yaw));
+    const r = sc(d); return [rx / d * r, -fx / d * r, d];
   };
-  for (const b of buildings) { const [x, y] = toR(b.pos); c.fillStyle = b.alive ? '#ffd27a' : '#665'; c.fillRect(x - 5, y - 5, 10, 10); }
-  for (const o of vehicles) if (o !== v && o.alive) { const [x, y] = toR(o.pos); c.strokeStyle = '#a8ffcf'; c.strokeRect(x - 6, y - 6, 12, 12); }
+  for (const b of buildings) { const [x, y] = toR(b.pos); const s = Math.max(3 * K, sc(b.radius + Math.hypot(b.pos.x - v.pos.x, b.pos.z - v.pos.z)) - sc(Math.hypot(b.pos.x - v.pos.x, b.pos.z - v.pos.z))); c.fillStyle = b.alive ? 'rgba(255,210,122,.8)' : '#554'; c.fillRect(x - s / 2, y - s / 2, s, s); }
+  for (const o of vehicles) if (o !== v && o.alive) { const [x, y] = toR(o.pos); c.strokeStyle = '#a8ffcf'; c.lineWidth = 1.5 * K; c.strokeRect(x - 4 * K, y - 4 * K, 8 * K, 8 * K); }
   for (const e of enemies) {
     if (!e.alive || e.dying) continue;
-    const [x, y] = toR(e.pos);
-    c.fillStyle = e.kind === 'power' ? '#7fd0ff' : e.kind === 'drone' ? '#ffa040' : '#ff5a4a';
-    c.beginPath();
-    if (e.def.air && e.kind !== 'drone') { const s = e.kind === 'dropship' ? 14 : e.kind === 'bomber' ? 10 : 7; c.moveTo(x, y - s); c.lineTo(x + s * .8, y + s * .7); c.lineTo(x - s * .8, y + s * .7); }
-    else c.arc(x, y, e.kind === 'drone' ? 5 : 7, 0, TAU);
-    c.fill();
+    const [x, y, d] = toR(e.pos);
+    const col = e.kind === 'power' ? '#7fd0ff' : e.kind === 'drone' ? '#ffa040' : '#ff5a4a';
+    if (d > range) { const a = Math.atan2(y, x); c.fillStyle = col; c.beginPath(); c.moveTo(Math.cos(a) * (R + 3 * K), Math.sin(a) * (R + 3 * K)); c.lineTo(Math.cos(a + .08) * (R - 5 * K), Math.sin(a + .08) * (R - 5 * K)); c.lineTo(Math.cos(a - .08) * (R - 5 * K), Math.sin(a - .08) * (R - 5 * K)); c.fill(); continue; }
+    const inR = d <= reach, s = K * (e.kind === 'dropship' ? 8 : e.kind === 'bomber' ? 6 : e.kind === 'drone' ? 3 : 4.5);
+    c.fillStyle = col; c.strokeStyle = col; c.lineWidth = 1.5 * K; c.beginPath();
+    if (e.def.air && e.kind !== 'drone') { c.moveTo(x, y - s); c.lineTo(x + s * .8, y + s * .7); c.lineTo(x - s * .8, y + s * .7); c.closePath(); } else c.arc(x, y, s, 0, TAU);
+    if (inR) c.fill(); else c.stroke();
+    if (e === G.lock || e === G.aimEnemy) { c.strokeStyle = '#fff'; c.beginPath(); c.arc(x, y, s + 3 * K, 0, TAU); c.stroke(); }
   }
-  if (ringMesh) { const [x, y] = toR(ringMesh.position); c.strokeStyle = '#ffe36a'; c.lineWidth = 3; c.beginPath(); c.arc(x, y, 9, 0, TAU); c.stroke(); }
-  c.fillStyle = '#e8fff2'; c.beginPath(); c.moveTo(0, -10); c.lineTo(7, 8); c.lineTo(-7, 8); c.fill();
+  if (ringMesh) { const [x, y] = toR(ringMesh.position); c.strokeStyle = '#ffe36a'; c.lineWidth = 2 * K; c.beginPath(); c.arc(x, y, 6 * K, 0, TAU); c.stroke(); }
+  c.fillStyle = '#e8fff2'; c.beginPath(); c.moveTo(0, -7 * K); c.lineTo(5 * K, 6 * K); c.lineTo(-5 * K, 6 * K); c.fill();
   c.restore();
 }
 
@@ -4625,6 +4699,9 @@ function frame() {
   pollPad(dt); edgeTurn(dt);
   { const want = cursorMode() && !document.pointerLockElement && G.state === 'play' && !G.paused && !gfxOpen ? 'none' : ''; if (canvas.style.cursor !== want) canvas.style.cursor = want; }
   const running = G.state === 'play' && !G.paused;
+  if (running && AIM.on && AIM.speed > 1) simStep(Math.round((AIM.speed - 1) * Math.max(1, dt * 30)));
+  if ((G.aiPT = (G.aiPT || 0) + 1) % 20 === 0) renderAiPanel(true);
+  if (G.state === 'play' && !G.paused) approachAlerts(dt);
   if (running) {
     updatePlayer(dt);
     for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt);
@@ -4675,4 +4752,4 @@ frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); } }
 upgradeTextures();
 if (/[?&]bot=1/.test(location.search)) G.bot = true;
-window.__CH = { FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
+window.__CH = { AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
