@@ -2788,6 +2788,7 @@ function edgeTurn(dt) {
   player.aimPitch += f(_n2.y) * k * .75 * dt * (S.invertY ? -1 : 1);
 }
 addEventListener('mousemove', e => {
+  if (G.bot && G.state === 'play') return; // piloto IA no controle: o mouse real não mexe na mira
   mouse.x = e.clientX; mouse.y = e.clientY; mouse.inside = true; PAD.active = false;
   mouse.overUi = !!(e.target && e.target.closest && e.target.closest('.lil-gui,.screen,#guide'));
   if (G.state !== 'play' || G.paused || !player || !player.alive) return;
@@ -2881,7 +2882,7 @@ const VEH_HELP = { aadrone: 'Mouse mira (bordas giram) · esq. canhão estilhaç
 function vehPanelEl() {
   let el = $('vehPanel'); if (el) return el;
   el = document.createElement('div'); el.id = 'vehPanel';
-  el.style.cssText = 'position:fixed;right:10px;top:178px;display:none;flex-direction:column;align-items:flex-end;gap:4px;z-index:6;font:12px system-ui;color:#dff;';
+  el.style.cssText = 'position:fixed;left:10px;top:150px;display:none;flex-direction:column;align-items:flex-start;gap:4px;z-index:6;font:12px system-ui;color:#dff;';
   document.body.appendChild(el);
   el.addEventListener('mousedown', e => { const b = e.target.closest('[data-k]'); if (b) { switchByKey(+b.dataset.k); e.stopPropagation(); e.preventDefault(); } });
   return el;
@@ -2954,6 +2955,20 @@ const m4 = new THREE.Matrix4(), qTmp = new THREE.Quaternion();
 const BOT = { t: 0, burst: 0, tgt: null, retarget: 0 };
 const _bp = new THREE.Vector3();
 const _bl = V3();
+const _bd = new THREE.Vector3(), _bd2 = new THREE.Vector3(), _upB = new THREE.Vector3(0, 1, 0);
+// "canhão de luz" da IA: um feixe fino de cada unidade com IA até o alvo que ela está perseguindo
+const AIB_MAT = new THREE.MeshBasicMaterial({ color: '#ffcf70', transparent: true, opacity: .4, blending: THREE.AdditiveBlending, depthWrite: false });
+const AIB = [];
+function updateAiBeams() {
+  let n = 0; const on = AIM.on && G.state === 'play';
+  const put = (from, to) => { const b = AIB[n] || (AIB[n] = new THREE.Mesh(LASER_GEO, AIB_MAT)); if (!b.parent) scene.add(b); b.visible = true; b.position.copy(from); b.lookAt(to); b.scale.set(1, 1, from.distanceTo(to)); n++; };
+  if (on) {
+    if (G.bot && player && player.alive && BOT.tgt && BOT.tgt.alive) put(_ab1.copy(player.pos).setY(player.pos.y + player.def.cam.pivot), BOT.tgt.pos);
+    for (const v of aiVehicles()) if (v.sup && v.sup.tgt && v.sup.tgt.alive) put(_ab1.copy(v.pos).setY(v.pos.y + v.def.cam.pivot), v.sup.tgt.pos);
+  }
+  for (let i = n; i < AIB.length; i++) AIB[i].visible = false;
+}
+const _ab1 = new THREE.Vector3();
 function botStep(dt) {
   const v = player; if (!v || !v.alive || G.state !== 'play' || G.paused) return;
   mouse.inside = false; BOT.t += dt; BOT.retarget -= dt;
@@ -2985,6 +3000,19 @@ function botStep(dt) {
     // em combate o heli não fica parado: sobe para 45 m e faz "strafe" de um lado para o outro
     v.altT = 45; if (fight) keys[(BOT.t % 6) < 3 ? 'KeyA' : 'KeyD'] = true;
     if (v.hp < v.maxHp * .35 && PADS.heli) { const pd = V3(PADS.heli[0], 0, PADS.heli[1]); if (Math.hypot(pd.x - v.pos.x, pd.z - v.pos.z) > 8) { keys.KeyW = true; aimAt = _bl.set(pd.x, v.pos.y - 6, pd.z); fight = false; } else v.altT = 0; } // volta para reparar
+  }
+  // desvio: tiro inimigo vindo na direção do veículo → passo para o lado oposto por 0,5 s
+  if (v.cls !== 'turret') {
+    BOT.dodgeT = Math.max(0, (BOT.dodgeT || 0) - dt);
+    if (BOT.dodgeT <= 0) for (const p of projectiles) {
+      if (p.owner !== 'e' || !p.alive) continue;
+      const rel = _bd.copy(v.pos).sub(p.pos), sp2 = p.vel.lengthSq(); if (sp2 < 1) continue;
+      const tca = rel.dot(p.vel) / sp2; if (tca < 0 || tca > 1.6) continue;
+      const cp = _bd2.copy(p.pos).addScaledVector(p.vel, tca); if (cp.distanceTo(v.pos) > v.radius + 5) continue;
+      const side = _bd.copy(p.vel).cross(_upB).dot(_bd2.set(Math.cos(v.aimYaw), 0, -Math.sin(v.aimYaw)));
+      BOT.dodgeK = side > 0 ? 'KeyA' : 'KeyD'; BOT.dodgeT = .5; break;
+    }
+    if (BOT.dodgeT > 0 && BOT.dodgeK) keys[BOT.dodgeK] = true;
   }
   if (!aimAt) { mouse.b0 = mouse.b2 = false; return; }
   // o cursor (a cruz) desliza até o inimigo na tela, como uma mão no mouse (~1600 px/s)
@@ -4297,8 +4325,8 @@ function approachAlerts(dt) {
     if (d < lim) { n++; if (!e.warned) { e.warned = true; if (G.beepT <= 0) { sfx('beep', .12); G.beepT = .3; } } }
   }
   const step = Math.floor(n / 5) * 5;
-  if (step >= 5 && step > (G.warnStep || 0)) { sfx('alarm', Math.min(1, .3 + step / 40)); radio('⚠ ' + n + ' inimigos chegando ao alcance de tiro!'); }
-  G.warnStep = step;
+  if (step >= 5 && step > (G.warnStep || 0)) { sfx('alarm', Math.min(1, .3 + step / 40)); radio('⚠ ' + step + '+ inimigos chegando ao alcance de tiro!'); G.warnStep = step; }
+  else if (n < (G.warnStep || 0) - 5) G.warnStep = step; // só rearma depois de cair bem abaixo (sem repetir o mesmo alerta)
 }
 function drawRadar() {
   // Radar fiel: escala em raiz quadrada (perto = mais detalhe), anéis com a distância real, anel amarelo = alcance
@@ -4702,6 +4730,7 @@ function frame() {
   if (running && AIM.on && AIM.speed > 1) simStep(Math.round((AIM.speed - 1) * Math.max(1, dt * 30)));
   if ((G.aiPT = (G.aiPT || 0) + 1) % 20 === 0) renderAiPanel(true);
   if (G.state === 'play' && !G.paused) approachAlerts(dt);
+  updateAiBeams();
   if (running) {
     updatePlayer(dt);
     for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt);
