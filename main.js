@@ -543,7 +543,7 @@ class Particles {
       vertexShader: `attribute float size; attribute float alpha; attribute vec3 color; attribute float seed; attribute float age; uniform float scale;
         varying vec3 vC; varying float vA; varying float vD; varying float vS; varying float vT;
         void main(){ vC=color; vA=alpha; vS=seed; vT=age; vec4 mv = modelViewMatrix*vec4(position,1.0); vD = -mv.z;
-          gl_PointSize = max(0.0, size*scale/max(-mv.z,0.1)); gl_Position = projectionMatrix*mv; }`,
+          gl_PointSize = clamp(size*scale/max(-mv.z,0.1), 0.0, scale * 0.35); gl_Position = projectionMatrix*mv; }`,
       fragmentShader: `uniform float bright; uniform float fogD; uniform vec3 fogC; uniform float nearF; varying vec3 vC; varying float vA; varying float vD; varying float vS; varying float vT;
         float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
         float n2(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.0-2.0*f);
@@ -705,6 +705,7 @@ function playSample(name, v, sp) {
   s.connect(g).connect(sp.input); s.start(sp.t); return true;
 }
 function sfx(name, vol = 1, where = 0) {
+  if (G.mute) return;
   const c = AU.ctx; if (!c) return;
   const now = c.currentTime; if (SFX_GAP[name] && now - (AU.last[name] || 0) < SFX_GAP[name]) return; AU.last[name] = now;
   const sp = spatial(where, name === 'boom' || name === 'crash' || name === 'collapse');
@@ -1768,15 +1769,22 @@ const FB_MAT = new THREE.ShaderMaterial({
       gl_FragColor = vec4(c * fade * 0.8, fade * heat); }`
 });
 const FB_GEO = new THREE.IcosahedronGeometry(1, 4);
+// bolas de fogo, anéis de choque e marcas são REAPROVEITADOS: descartar o material apagava o shader
+// e a explosão seguinte recompilava (engasgo em vídeo integrado)
+const FB_POOL = [], RING_POOL = [], RING_GEO = new THREE.RingGeometry(.6, 1, 32), SCORCH_GEO = new THREE.PlaneGeometry(1, 1);
+// orçamento de explosões: muitas juntas dividem a quantidade de efeitos (o dano não muda)
+const EXQ = { n: 0 };
 function fireball(at, size, colHex) {
-  const m = new THREE.Mesh(FB_GEO, FB_MAT.clone());
+  const m = FB_POOL.pop() || new THREE.Mesh(FB_GEO, FB_MAT.clone());
   m.material.uniforms.col.value.set(colHex); m.material.uniforms.seed.value = Math.random() * 50;
   m.position.copy(at); m.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3)); scene.add(m);
   const R = size * 2.4;
-  fx.push({ t: 0, dur: .55 + size * .1, update(t) { const e = 1 - Math.pow(1 - t, 3); m.scale.setScalar(R * (.25 + e)); m.material.uniforms.t.value = t * 2; m.material.uniforms.fade.value = Math.pow(1 - t, 1.6); m.position.y += .04 * size; }, end() { scene.remove(m); m.material.dispose(); } });
+  fx.push({ t: 0, dur: .55 + size * .1, update(t) { const e = 1 - Math.pow(1 - t, 3); m.scale.setScalar(R * (.25 + e)); m.material.uniforms.t.value = t * 2; m.material.uniforms.fade.value = Math.pow(1 - t, 1.6); m.position.y += .04 * size; }, end() { scene.remove(m); FB_POOL.push(m); } });
 }
 function explode(pos, size, opt = {}) {
-  const k = S.particles, at = pos.clone();
+  const load = EXQ.n; EXQ.n += 1;
+  const q = 1 / (1 + load * .45);           // 1ª explosão: 100%; 5 juntas: ~35% dos efeitos cada
+  const k = S.particles * q, at = pos.clone();
   const gameSize = size;
   // visual menor quando explode perto da câmera (sobretudo na torreta, que não sai do lugar)
   { const dc = at.distanceTo(camera.position), turret = player && player.kind === 'turret' && G.state === 'play';
@@ -1799,36 +1807,66 @@ function explode(pos, size, opt = {}) {
     _a.randomDirection(); _a.y = Math.abs(_a.y); const sp = rand(20, 60);
     FIRE.spawn(at.x, at.y, at.z, _a.x * sp, _a.y * sp, _a.z * sp, rand(.5, 1.3), .7, .3, 7, 4.5, 1.5, 2, .5, .1, 1, .4, 22);
   }
-  grabLight({ pos: at }, tint ? '#80ff90' : S.explColor, 2600 * size, .25 + .14 * size);
-  if (size >= 1) fireball(at, size, tint ? '#40ff70' : S.explColor);
+  if (load < 4) grabLight({ pos: at }, tint ? '#80ff90' : S.explColor, 2600 * size, .25 + .14 * size);
+  if (size >= 1 && load < 3) fireball(at, size, tint ? '#40ff70' : S.explColor);
   const gh = heightAt(at.x, at.z);
   if (at.y - gh < 6 && gameSize >= 1.2) {
-    const ring = mesh(new THREE.RingGeometry(.6, 1, 32), M.shock.clone(), at.x, gh + .6, at.z); ring.rotation.x = -Math.PI / 2; scene.add(ring);
-    fx.push({ t: 0, dur: .55, update(t) { const s = 2 + t * 30 * size; ring.scale.set(s, s, s); ring.material.opacity = 1 - t; }, end() { scene.remove(ring); ring.geometry.dispose(); ring.material.dispose(); } });
+    if (load < 3) {
+      const ring = RING_POOL.pop() || new THREE.Mesh(RING_GEO, M.shock.clone()); ring.position.set(at.x, gh + .6, at.z); ring.rotation.set(-Math.PI / 2, 0, 0); scene.add(ring);
+      fx.push({ t: 0, dur: .55, update(t) { const s = 2 + t * 30 * size; ring.scale.set(s, s, s); ring.material.opacity = 1 - t; }, end() { scene.remove(ring); RING_POOL.push(ring); } });
+    }
     addScorch(at.x, gh, at.z, gameSize * 3.2);
     if (G.state === 'play') envQuery(at.x, at.z, gameSize * 3.5, o => destroyEnv(o, at));
   }
   if (opt.debris) {
     const n = Math.round(size * 3 * k);
-    for (let i = 0; i < n && debris.length < 90; i++) {
-      const d = new THREE.Mesh(pick(DGEO), Math.random() < .5 ? M.ruin : M.dark); d.castShadow = true;
+    for (let i = 0; i < n && debris.length < 60; i++) {
+      const d = new THREE.Mesh(pick(DGEO), Math.random() < .5 ? M.ruin : M.dark); d.castShadow = i < 2;
       d.position.copy(at); _a.randomDirection(); _a.y = Math.abs(_a.y) + .4;
       const sp = rand(12, 32) * Math.sqrt(size) * .8;
       debris.push({ m: d, v: _a.clone().multiplyScalar(sp), w: V3(rand(-8, 8), rand(-8, 8), rand(-8, 8)), life: rand(2.5, 5), burn: Math.random() < .6, hurt: opt.hurt ? 4 * Math.min(2, size) : 0 });
       d.scale.setScalar(rand(.6, 1.6) * Math.min(2, size * .7)); scene.add(d);
     }
   }
-  sfx('boom', size, at);
+  if (load < 5) sfx('boom', size, at);
   if (G.state === 'play') G.shake = Math.min(4, G.shake + size * .9 / (1 + camDist(at) / 35));
 }
 function addScorch(x, y, z, r) {
-  const m = mesh(new THREE.PlaneGeometry(1, 1), M.scorch, x, y + .25, z);
+  const m = mesh(SCORCH_GEO, M.scorch, x, y + .25, z); m.userData.shared = true;
   m.rotation.x = -Math.PI / 2; m.rotation.z = rand(0, TAU); m.scale.set(r * 2, r * 2, 1);
   normalAt(x, z, _a); m.quaternion.setFromUnitVectors(_b.set(0, 0, 1), _a); m.rotateZ(rand(0, TAU));
   scene.add(m); scorchList.push(m);
-  if (scorchList.length > 70) { const o = scorchList.shift(); scene.remove(o); o.geometry.dispose(); }
+  if (scorchList.length > 70) { const o = scorchList.shift(); scene.remove(o); }
+}
+// aquecimento: desenha UMA explosão completa (fogo, fumaça, destroços, papel, anel, marca, sombras) num alvo interno,
+// fora da tela, e limpa tudo em seguida — o navegador compila os shaders agora e não na primeira bomba do combate
+function warmFx() {
+  const nFx = fx.length, nDb = debris.length, nSh = sheets.length, nSc = scorchList.length, keep = G.state;
+  camera.getWorldDirection(_e); const at = camera.position.clone().addScaledVector(_e, 30);
+  G.mute = true; G.state = 'warm';
+  try {
+    const nCh = scene.children.length, gy = heightAt(at.x, at.z);
+    explode(at, 2.6, { debris: true }); explode(V3(at.x, gy + 1, at.z), 2.6, {}); paperBurst(at, 6, '#888888', 1, 1, 1); fireball(at, 1.5, '#ffaa55');
+    addScorch(at.x, gy, at.z, 3);
+    for (const o of scene.children.slice(nCh)) if (o.isMesh) o.position.copy(at); // anel e marca do chão também na frente da câmera
+    const d0 = new THREE.Mesh(pick(DGEO), M.ruin); d0.castShadow = true; d0.position.copy(at); scene.add(d0);
+    for (const d of debris.slice(nDb)) d.m.castShadow = true;
+    renderer.shadowMap.needsUpdate = true;
+    renderer.setRenderTarget(rt); renderer.render(scene, camera); renderer.setRenderTarget(null);
+    scene.remove(d0);
+  } catch (err) { console.warn('warmFx', err); }
+  finally {
+    G.mute = false; G.state = keep;
+    for (const f of fx.splice(nFx)) { try { f.end && f.end(); } catch (e) { } }
+    for (const d of debris.splice(nDb)) scene.remove(d.m);
+    for (const s of sheets.splice(nSh)) scene.remove(s.m);
+    for (const s of scorchList.splice(nSc)) scene.remove(s);
+    FIRE.clear(); SMOKE.clear(); for (const L of LIGHTS) { L.t = L.dur = 1; L.peak = 0; L.follow = null; if (L.l) L.l.intensity = 0; }
+    EXQ.n = 0;
+  }
 }
 function updateFx(dt) {
+  EXQ.n *= Math.exp(-dt * 2.2);
   for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i]; f.t += dt; const t = f.t / f.dur; if (t >= 1) { f.end(); fx.splice(i, 1); } else f.update(t, dt); }
   for (let i = debris.length - 1; i >= 0; i--) {
     const d = debris[i]; d.life -= dt;
@@ -1839,7 +1877,7 @@ function updateFx(dt) {
     if (roof < -1e8 && d.big) for (const b of buildings) if (b.alive) { const dx = d.m.position.x - b.pos.x, dz = d.m.position.z - b.pos.z, r = b.radius * .85, dd = Math.hypot(dx, dz); if (dd < r && d.m.position.y < bY(b) + b.height * b.mesh.scale.y) { d.m.position.x = b.pos.x + dx / dd * r; d.m.position.z = b.pos.z + dz / dd * r; const vn = (d.v.x * dx + d.v.z * dz) / dd; if (vn < 0) { d.v.x -= 1.5 * vn * dx / dd; d.v.z -= 1.5 * vn * dz / dd; } } }
     const gh = Math.max(heightAt(d.m.position.x, d.m.position.z), roof);
     if (d.m.position.y < gh + .3) { if (d.v.y < -6) sfx('clink', Math.min(1, -d.v.y / 20), d.m.position); d.m.position.y = gh + .3; d.v.y = Math.abs(d.v.y) * .35; d.v.x *= .6; d.v.z *= .6; d.w.multiplyScalar(.6); }
-    if (d.burn && Math.random() < .5) {
+    if (d.burn && Math.random() < .2) {
       const p = d.m.position;
       SMOKE.spawn(p.x, p.y, p.z, rand(-.3, .3), rand(.5, 2), rand(-.3, .3), rand(.8, 1.6), .6, 3.5, .1, .09, .08, .3, .3, .3, .55, .5, -1);
       if (d.life > 1.5) FIRE.spawn(p.x, p.y, p.z, 0, 1, 0, .2, 1.4, .5, 5, 2.4, .6, 1, .2, .05, 1, 0, -2);
@@ -1847,7 +1885,7 @@ function updateFx(dt) {
     if (d.hurt && d.v.lengthSq() > 25) { // pedaço em alta velocidade acertando veículo ou prédio
       const p = d.m.position;
       if (player && player.alive && p.distanceTo(centerOf(player, _e)) < player.radius + .8) { damagePlayer(d.hurt); d.hurt = 0; }
-      else for (const b of buildings) if (b.alive && Math.hypot(p.x - b.pos.x, p.z - b.pos.z) < b.radius && p.y < b.pos.y + b.height * .5) { damageBuilding(b, d.hurt); d.hurt = 0; break; }
+      else for (const b of buildings) if (b.alive && Math.hypot(p.x - b.pos.x, p.z - b.pos.z) < b.radius && p.y < b.pos.y + b.height * .5) { damageBuilding(b, d.hurt, p.clone()); d.hurt = 0; break; }
     }
     if (d.life <= 0) { scene.remove(d.m); if (d.own) disposeDeep(d.m); debris.splice(i, 1); }
   }
@@ -1979,11 +2017,104 @@ function updateSheets(dt) {
 function hexOf(o) { let h = '#9a968c'; o.traverse(c => { if (h === '#9a968c' && c.isMesh && c.material && c.material.color && c.material.isMeshStandardMaterial) h = '#' + c.material.color.getHexString(); }); return h; }
 
 // ---------- prédios
+// ---------- dano localizado: rombos (furos esféricos no shader) onde o tiro/explosão realmente acertou
+const MAX_HOLES = 12;
+const HOLE_FRAG = `
+  float holeBurn = 0.0;
+  for (int i = 0; i < ${MAX_HOLES}; i++) { vec4 hh = uHoles[i]; if (hh.w > 0.0) { float dd = distance(vHWPos, hh.xyz); if (dd < hh.w) discard; holeBurn = max(holeBurn, 1.0 - smoothstep(hh.w, hh.w * 1.5, dd)); } }`;
+function holeMaterial(mat, U) {
+  mat.side = THREE.DoubleSide; // pelo rombo se vê o lado de dentro das outras paredes
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uHoles = U;
+    sh.vertexShader = 'varying vec3 vHWPos;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vHWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = 'varying vec3 vHWPos; uniform vec4 uHoles[' + MAX_HOLES + '];\n' + sh.fragmentShader
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + HOLE_FRAG)
+      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = gl_FragColor.rgb * (1.0 - holeBurn * 0.85) + vec3(1.0, 0.35, 0.06) * smoothstep(0.82, 1.0, holeBurn) * 0.35;\n#include <fog_fragment>');
+  };
+  mat.customProgramCacheKey = () => 'holes' + MAX_HOLES;
+}
+// esqueleto estrutural (pilares + vigas de aço) dentro da casca: aparece pelos rombos e fica de pé depois que as paredes caem
+const FRAME_MAT = new THREE.MeshStandardMaterial({ color: '#3a3430', roughness: .7, metalness: .55 });
+function buildFrame(b) {
+  if (b.name === 'Combustível' || b.name === 'Radar') return; // tanques e mastro não têm paredes
+  const g = b.mesh; g.updateMatrixWorld(true);
+  const inv = g.matrixWorld.clone().invert(), bb = new THREE.Box3(), tb = new THREE.Box3();
+  // mede só o corpo principal (a peça mais alta e larga), não anéis, antenas ou toldos
+  let body = null, bestV = 0;
+  g.traverse(o => { if (o.isMesh && !o.userData.inner) { o.geometry.computeBoundingBox(); tb.copy(o.geometry.boundingBox).applyMatrix4(_m4.multiplyMatrices(inv, o.matrixWorld)); const hh = tb.max.y - tb.min.y, v = (tb.max.x - tb.min.x) * (tb.max.z - tb.min.z); if (hh > b.height * .45 && tb.min.y < 1.5 && v > bestV) { bestV = v; bb.copy(tb); body = o; } } });
+  if (!body) return;
+  const inset = .7;
+  const lim = b.radius * .78, sx = Math.min(lim, (bb.max.x - bb.min.x) / 2 - inset), sz = Math.min(lim, (bb.max.z - bb.min.z) / 2 - inset), cx = (bb.max.x + bb.min.x) / 2, cz = (bb.max.z + bb.min.z) / 2;
+  const H = Math.min(b.height, bb.max.y) - .2; if (sx < 1 || sz < 1 || H < 2) return;
+  const round = b.name === 'Centro de comando' || b.name === 'Hangar';
+  const pts = [];
+  if (round) { const n = Math.max(8, Math.round(Math.PI * (sx + sz) / 4.5)); for (let i = 0; i < n; i++) { const a = i / n * TAU; pts.push([cx + Math.cos(a) * sx, cz + Math.sin(a) * sz]); } }
+  else { const nx = Math.max(1, Math.round(sx * 2 / 4)), nz = Math.max(1, Math.round(sz * 2 / 4));
+    for (let i = 0; i <= nx; i++) { const x = cx - sx + i / nx * sx * 2; pts.push([x, cz - sz], [x, cz + sz]); }
+    for (let j = 1; j < nz; j++) { const z = cz - sz + j / nz * sz * 2; pts.push([cx - sx, z], [cx + sx, z]); } }
+  const parts = [], th = .35;
+  const add = (w, h, d, x, y, z, ry = 0) => { const gg = new THREE.BoxGeometry(w, h, d); gg.rotateY(ry); gg.translate(x, y, z); parts.push(gg.toNonIndexed()); };
+  for (const [x, z] of pts) add(th, H, th, x, H / 2, z);                         // pilares
+  const levels = []; for (let y = 3.6; y < H - .5; y += 3.6) levels.push(y); levels.push(H - .15);
+  const ring = round ? pts.concat([pts[0]]) : null;
+  const edges = [];
+  if (round) for (let i = 0; i < pts.length; i++) edges.push([pts[i], pts[(i + 1) % pts.length]]);
+  else edges.push([[cx - sx, cz - sz], [cx + sx, cz - sz]], [[cx + sx, cz - sz], [cx + sx, cz + sz]], [[cx + sx, cz + sz], [cx - sx, cz + sz]], [[cx - sx, cz + sz], [cx - sx, cz - sz]]);
+  for (const y of levels) for (const [p0, p1] of edges) { const dx = p1[0] - p0[0], dz = p1[1] - p0[1], L = Math.hypot(dx, dz); add(L, .3, .3, (p0[0] + p1[0]) / 2, y, (p0[1] + p1[1]) / 2, -Math.atan2(dz, dx)); } // vigas
+  // vigas de cobertura atravessando o vão
+  const top = H - .15; for (let i = 0; i < pts.length / 2; i += round ? 2 : 1) { const p0 = pts[i], p1 = round ? pts[(i + pts.length / 2 | 0) % pts.length] : pts[i + 1]; if (!p1) continue; const dx = p1[0] - p0[0], dz = p1[1] - p0[1], L = Math.hypot(dx, dz); if (L > 1) add(L, .25, .25, (p0[0] + p1[0]) / 2, top, (p0[1] + p1[1]) / 2, -Math.atan2(dz, dx)); }
+  // junta tudo numa malha só (1 draw call por prédio)
+  let n = 0; for (const q of parts) n += q.attributes.position.count;
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3); let o = 0;
+  for (const q of parts) { pos.set(q.attributes.position.array, o * 3); nor.set(q.attributes.normal.array, o * 3); o += q.attributes.position.count; q.dispose(); }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  const fm = new THREE.Mesh(geo, FRAME_MAT); fm.castShadow = fm.receiveShadow = true; fm.userData.frame = true; fm.userData.inner = true;
+  g.add(fm); b.frame = fm;
+}
+const _m4 = new THREE.Matrix4();
 function prepBuilding(b) {
   // materiais próprios (para escurecer só este prédio) e lista de peças que podem se soltar
-  b.mesh.traverse(o => { if (o.isMesh && o.material && o.material.isMeshStandardMaterial) { o.material = o.material.clone(); o.userData.c0 = o.material.color.clone(); } });
+  b.holeU = { value: Array.from({ length: MAX_HOLES }, () => new THREE.Vector4(0, 0, 0, 0)) };
+  b.mesh.traverse(o => { if (o.isMesh && o.material && o.material.isMeshStandardMaterial && !o.userData.inner) { o.material = o.material.clone(); o.userData.c0 = o.material.color.clone(); holeMaterial(o.material, b.holeU); } });
   b.loose = b.mesh.children.filter((c, i) => i > 0 && !c.userData.inner);
-  b.stage = 0; b.hex = hexOf(b.mesh);
+  b.stage = 0; b.hex = hexOf(b.mesh); b.holeList = [];
+  buildFrame(b);
+}
+// ponto de impacto na casca: se a explosão foi do lado de fora, projeta no contorno do prédio
+function hitPointOn(b, from) {
+  if (!from) return surfacePoint(b, V3());
+  const dx = from.x - b.pos.x, dz = from.z - b.pos.z, d = Math.hypot(dx, dz) || 1;
+  const r = Math.min(d, b.radius * .92), y = clamp(from.y, bY(b) + .5, bY(b) + b.height * b.mesh.scale.y - .3);
+  return V3(b.pos.x + dx / d * r, y, b.pos.z + dz / d * r);
+}
+// abre ou alarga um rombo no ponto atingido (proporcional ao dano e inverso à resistência)
+function punchHole(b, d, from) {
+  if (!b.holeU || b.shellGone) return;
+  const p = hitPointOn(b, from);
+  // área do rombo ∝ fração do dano × área das paredes (π r² ≈ f · 2πRH · 0,45)
+  const dr = clamp(Math.sqrt(d / b.maxHp * b.radius * b.height * .9), .35, b.radius * .6);
+  let best = null, bd = 1e9;
+  for (const h of b.holeList) { const dd = h.p.distanceTo(p) - h.r; if (dd < bd) { bd = dd; best = h; } }
+  let h;
+  if (best && (bd < 1.5 || b.holeList.length >= MAX_HOLES)) { h = best; h.r = Math.min(b.radius * .9, Math.hypot(h.r, dr)); h.p.lerp(p, .15); }
+  else { h = { p: p.clone(), r: Math.max(.6, dr) }; b.holeList.push(h); }
+  b.holeList.forEach((q, i) => b.holeU.value[i].set(q.p.x, q.p.y, q.p.z, q.r));
+  if (b.inner && !b.inner.visible) b.inner.visible = true; // o interior aparece pelos rombos
+  paperBurst(p, Math.round(3 + dr * 6), b.hex, dr * 1.2, 1 + dr * .5, .15);
+  b.holes = b.holeList.map(q => q.p);
+}
+// paredes caídas: a casca desmancha e fica de pé só o esqueleto (que aguenta o resto da vida do prédio)
+function collapseShell(b, from) {
+  b.shellGone = true; sfx('collapse', .9, b.pos); sfx('tear', 1, b.pos);
+  const outer = b.mesh.children.filter(c => !c.userData.inner);
+  for (let i = 0; i < 5; i++) { surfacePoint(b, _d); paperBurst(_d, 12, b.hex, b.radius * .5, 2.2, .4); }
+  while (b.loose.length && debris.length < 60) breakPiece(b, from);
+  if (b.inner) b.inner.visible = true;
+  const H = b.height;
+  fx.push({ t: 0, dur: 1.2, update(t) { const e = t * t; for (const c of outer) { c.scale.y = Math.max(.02, 1 - e * .95); c.position.y = (c.userData.y0 ??= c.position.y) * (1 - e * .9); }
+    if (Math.random() < .5) { surfacePoint(b, _d); _d.y = bY(b) + H * (1 - e) * rand(.3, 1); paperBurst(_d, 3, b.hex, 2, 1.2, .5); } },
+    end() { for (const c of outer) c.visible = false; } });
+  if (!b.civil) radio(b.name + ': paredes no chão, só a estrutura de aço segura!');
 }
 function surfacePoint(b, out) {
   const a = rand(0, TAU);
@@ -2005,12 +2136,11 @@ function breakPiece(b, from) {
 }
 function buildingStage(b, from) {
   b.stage++;
-  const sp = surfacePoint(b, V3());
-  (b.holes ||= []).push(sp.clone()); // rombos fixos: a fumaça sai daqui
-  explode(sp, .7 + b.stage * .2, { debris: true });
-  paperBurst(sp, 14 + b.stage * 6, b.hex, 2.5, 1 + b.stage * .4);
+  const sp = hitPointOn(b, from);
+  if (!b.holes || !b.holes.length) b.holes = [sp.clone()];
+  explode(sp, .6 + b.stage * .15, { debris: b.stage >= 2 });
+  paperBurst(sp, 10 + b.stage * 5, b.hex, 2.5, 1 + b.stage * .4);
   sfx('tear', .8, sp);
-  breakPiece(b, from);
   if (b.stage >= 2) breakPiece(b, from);
   tintBuilding(b, b.stage * .22);
   b.mesh.rotation.x += rand(-.025, .025) * b.stage; b.mesh.rotation.z += rand(-.025, .025) * b.stage;
@@ -2026,11 +2156,12 @@ function collapseBuilding(b, from) {
   // a casca externa se desmancha em dezenas de folhas
   for (let i = 0; i < 6; i++) { surfacePoint(b, _d); paperBurst(_d, 12, b.hex, b.radius * .5, 2.5, .5); }
   while (b.loose.length) breakPiece(b, from);
-  const outer = b.mesh.children.filter(c => !c.userData.inner);
+  const outer = b.mesh.children.filter(c => !c.userData.inner || c.userData.frame);
+  for (const q of b.holeU ? b.holeU.value : []) q.w = 0; // a casca some: furos não importam mais
   if (b.inner) {
     b.inner.visible = true;
     // paredes internas em ruína: escurecem um pouco e perdem altura aos poucos
-    b.inner.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.color.lerp(_c.set(.25, .23, .21), .45); } });
+    b.inner.traverse(o => { if (o.isMesh && !o.userData.frame) { o.material = o.material.clone(); o.material.color.lerp(_c.set(.25, .23, .21), .45); } });
   }
   const g = b.mesh, sy = g.scale.y, tw = rand(-.15, .15);
   fx.push({ t: 0, dur: 1.4, update(t) {
@@ -2048,8 +2179,12 @@ function damageBuilding(b, d, from, raw) {
   if (!b.alive) { knockWalls(b, from || b.pos, d); return; }
   if (!b.stage && b.stage !== 0) prepBuilding(b);
   b.hp -= d;
+  if (b.hp > 0) punchHole(b, d, from);
+  if (b.shellGone && from) knockWalls(b, from, d);
   const f = b.hp / b.maxHp, want = f < .25 ? 3 : f < .5 ? 2 : f < .75 ? 1 : 0;
   while (b.alive && b.stage < want && b.hp > 0) buildingStage(b, from);
+  // ~65% da vida está nas paredes; o resto é o esqueleto
+  if (b.alive && b.hp > 0 && b.frame && !b.shellGone && f < .35) collapseShell(b, from);
   if (b.hp <= 0) collapseBuilding(b, from);
 }
 // ruínas: cada golpe derruba paredes internas próximas do ponto de impacto (viram papel)
@@ -2655,7 +2790,7 @@ function updateCollisions(dt) {
       const dx = e.pos.x - b.pos.x, dz = e.pos.z - b.pos.z, hd = Math.hypot(dx, dz);
       if (hd > b.radius + er * .5 || e.pos.y > b.pos.y + b.height * .5 + er * .3) continue;
       const vn = Math.max(3, e.vel.length() * .8), E = impactEnergy(Infinity, e.def.mass, vn), dmg = E / J_PER_HP;
-      damageBuilding(b, dmg); hurtEnemy(e, dmg);
+      damageBuilding(b, dmg, e.pos.clone()); hurtEnemy(e, dmg);
       collisionFx(_c.copy(e.pos), E, _b.set(dx / (hd || 1), 0, dz / (hd || 1)));
       if (e.alive && !e.dying) { e.pos.x = b.pos.x + dx / (hd || 1) * (b.radius + er * .5 + .5); e.vel.multiplyScalar(-.3); e.vel.y = Math.abs(e.vel.y) + 5; }
       break;
@@ -2685,7 +2820,7 @@ function vehBuildingHit(v, b, n) {
     return;
   }
   const E = impactEnergy(v.def.mass, Infinity, vn), dmg = E / J_PER_HP;
-  hurtVehicle(v, dmg); damageBuilding(b, dmg);
+  hurtVehicle(v, dmg); damageBuilding(b, dmg, v.pos.clone());
   collisionFx(_c.copy(v.pos).addScaledVector(n, -v.radius).setY(v.pos.y + 2), E, n);
   if (v.kind === 'tank') v.speed *= -.25; else v.vel.addScaledVector(n, vn * 1.3);
 }
@@ -2919,7 +3054,9 @@ const ARCADE = { id: 'arcade', title: 'Arcade', arcade: true, objectives: [{ typ
 let objectives = [], waveIdx = 0, waveDelay = 0, hintIdx = 0, ringMesh = null;
 function startMission(m, arcadeVeh) {
   audioInit(); DYN.acc = DYN.n = DYN.t = 0;
-  setTimeout(() => { try { renderer.compile(scene, camera); } catch (e) { } }, 0); // pré-compila shaders: evita engasgos na 1ª explosão
+  for (const b of buildings) if (b.alive && b.stage === undefined) prepBuilding(b); // rombos + esqueleto prontos antes do 1º tiro (sem compilar shader no meio do combate)
+  setTimeout(() => { try { renderer.compile(scene, camera); } catch (e) { } }, 0);
+  setTimeout(() => { if (G.state === 'play') warmFx(); }, 120); // depois que céu, névoa e câmera da missão já estão prontos // pré-compila shaders: evita engasgos na 1ª explosão
   clearEntities();
   buildWorld(REGIONS[0]);
   G.mission = m; G.mode = m.arcade ? 'arcade' : 'campaign';
@@ -2989,7 +3126,7 @@ function clearEntities() {
   for (const d of debris) { scene.remove(d.m); if (d.own) disposeDeep(d.m); } debris.length = 0;
   for (const s of sheets) scene.remove(s.m); sheets.length = 0;
   for (const f of fx) f.end(); fx.length = 0;
-  for (const s of scorchList) { scene.remove(s); s.geometry.dispose(); } scorchList = [];
+  for (const s of scorchList) scene.remove(s); scorchList = [];
   SMOKE.clear(); FIRE.clear();
   for (const L of LIGHTS) { L.t = L.dur = 1; L.follow = null; L.l.intensity = 0; }
   for (const v of vehicles) { world && world.remove(v.group); disposeDeep(v.group); }
@@ -3638,4 +3775,4 @@ frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); } }
 upgradeTextures();
 if (/[?&]bot=1/.test(location.search)) G.bot = true;
-window.__CH = { simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, get player() { return player; } };
+window.__CH = { simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
