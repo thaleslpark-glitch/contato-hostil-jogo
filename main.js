@@ -263,7 +263,7 @@ const GROUND_K = { value: 1.9 };
 // água: reflexo do céu por Fresnel (de longe/rasante ela espelha o horizonte), brilho do sol e ondulação
 const WATER_U = { uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uSun: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uTime: { value: 0 } };
 function waterMat() {
-  const m = new THREE.MeshStandardMaterial({ color: '#0b1f29', roughness: .07, metalness: 0, transparent: true, opacity: .9 });
+  const m = new THREE.MeshStandardMaterial({ color: '#0b1f29', roughness: .16, metalness: 0, transparent: true, opacity: .9, depthWrite: true });
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, WATER_U);
     sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -274,11 +274,15 @@ function waterMat() {
                                cos(q.y * 2.7 + tt * 1.1) * .045 + cos(q.x * 4.9 + tt * .9) * .025 + cos((q.x - q.y) * 8.0 - tt * 2.0) * .012));
       float fr = clamp(0.03 + 0.97 * pow(1.0 - max(dot(Nw, Vw), 0.0), 5.0), 0.0, 1.0);
       vec3 Rw = reflect(-Vw, Nw);
-      vec3 skyR = mix(uHor, uTop, pow(max(Rw.y, 0.0), 0.45));
+      // reflexo rasante = horizonte (o que se vê logo acima da linha do horizonte); só sobe ao zênite com reflexo bem inclinado
+      vec3 skyR = mix(uHor, uTop, smoothstep(0.12, 0.7, Rw.y));
       float sp = pow(max(dot(Rw, uSunDir), 0.0), 350.0);
       // mantém o que a luz do jogo produziu (reflexos de lâmpadas, explosões, faróis) e soma o céu refletido
-      gl_FragColor.rgb = gl_FragColor.rgb * (1.0 - fr * 0.35) + skyR * fr * 0.85 + uSun * sp * 5.0;
+      gl_FragColor.rgb = gl_FragColor.rgb * (1.0 - fr * 0.35) + skyR * fr * 0.95 + uSun * sp * 5.0;
       gl_FragColor.a = mix(gl_FragColor.a, 1.0, fr);
+      // de longe a água assume o brilho do horizonte/névoa, como o terreno ao redor (evita a faixa escura no fundo)
+      float farW = smoothstep(120.0, 650.0, length(cameraPosition - vWPos));
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, max(gl_FragColor.rgb, uHor), farW * 0.85);
       #include <fog_fragment>`);
   };
   return m;
@@ -298,6 +302,7 @@ function applySky() {
   GROUND_K.value = S.groundK ?? 1.9;
   // água reflete o céu atual (faixas: zênite e horizonte; foto: cor da neblina/horizonte)
   WATER_U.uTop.value.set(st[2]); WATER_U.uHor.value.set(S.photo ? S.fogColor : st[5]);
+  { _ca.set(fogCol); if (_ca.r + _ca.g + _ca.b > WATER_U.uHor.value.r + WATER_U.uHor.value.g + WATER_U.uHor.value.b) WATER_U.uHor.value.lerp(_ca, .6); }
   if (S.photo) WATER_U.uTop.value.set(S.skyLight);
   WATER_U.uSun.value.set(S.sunColor).multiplyScalar(Math.min(2, S.sunInt / 3) * (S.sunEl > 0 ? 1 : 0));
   if (typeof sunDir !== 'undefined') WATER_U.uSunDir.value.copy(sunDir).normalize();
@@ -893,7 +898,8 @@ function buildWorld(R) {
   world.add(terrain);
   // água
   const water = mesh(new THREE.PlaneGeometry(SIZE, SIZE), waterMat(), 0, R.water, 0);
-  water.rotation.x = -Math.PI / 2; water.receiveShadow = true;
+  water.rotation.x = -Math.PI / 2; water.receiveShadow = false; water.castShadow = false; // sombra dura das luzes coloridas serrilhava a água
+  water.renderOrder = -2; // desenha a água antes de halos, feixes e partículas: o brilho na frente dela fica por cima
   world.add(water);
   scatter(R);
   buildBase(R);
