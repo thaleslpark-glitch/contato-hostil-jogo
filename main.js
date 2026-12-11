@@ -1466,12 +1466,35 @@ const MAKE = { aadrone: mkTurret, turret: mkTurret, tank: mkTank, heli: mkHeli, 
 
 let player = null;
 const vehicles = [];
+// altura da torre: alguns metros acima da construção mais alta da base (visão livre sobre o mapa)
+// campo de visão livre: tira árvores e pedras altas dos corredores por onde os inimigos de chão chegam
+// (±9° até 560 m) e de perto dos heliportos/pátios, para que nada fique entre a mira e o alvo
+const _hz = new THREE.Matrix4().makeScale(0, 0, 0);
+function hideEnv(o) { for (const [im, idx] of o.parts || []) { im.setMatrixAt(idx, _hz); im.instanceMatrix.needsUpdate = true; } o.alive = false; }
+function clearSightlines() {
+  const dirs = (G.groundDirs || []).map(a => a * DEG); let n = 0;
+  for (const o of ENV.list) {
+    if (!o.alive || (o.h || 0) < 1.2) continue;
+    const d = Math.hypot(o.x, o.z); let hit = false;
+    if (d > 90 && d < 560) { const az = Math.atan2(o.x, o.z); for (const a of dirs) if (Math.abs(angDiff(az, a)) < 9 * DEG + 6 / d) { hit = true; break; } }
+    if (!hit) for (const k in PADS) { const pd = PADS[k]; if (Math.hypot(o.x - pd[0], o.z - pd[1]) < 26) { hit = true; break; } }
+    if (hit) { hideEnv(o); n++; }
+  }
+  return n;
+}
+function towerHeight() { let top = 0; for (const b of buildings) top = Math.max(top, (b.height || 0) * (b.mesh ? b.mesh.scale.y : 1)); return clamp(top - 3, 6, 18); }
 function createVehicle(kind) {
   FLARES_DIRTY = true;
   const m = MAKE[kind](); shadowAll(m.g);
   const [px, pz, yaw] = PADS[kind];
   const def0 = VEH[kind], cls = def0.cls || kind;
-  const y = region.baseH + (cls === 'turret' ? 1.4 : cls === 'heli' ? 2.0 : 0) + (def0.yOff || 0);
+  const tower = cls === 'turret' ? towerHeight() : 0;
+  const y = region.baseH + (cls === 'turret' ? 1.4 : cls === 'heli' ? 2.0 : 0) + (def0.yOff || 0) + tower;
+  if (tower) { // pedestal de concreto com escada de serviço: a torre fica acima de todos os prédios
+    const ped = cyl(3.6, 4.6, tower + 1.4, 20, M.concrete || M.dark, 0, -(tower + 1.4) / 2, 0); m.g.add(ped);
+    m.g.add(mesh(new THREE.TorusGeometry(4.4, .18, 6, 32), M.glowG, 0, -tower * .5, 0).rotateX(Math.PI / 2));
+    for (let i = 0; i < Math.floor(tower / 1.2); i++) m.g.add(box(1.2, .1, .3, M.dark, 0, -tower - 1 + i * 1.2, 4.7));
+  }
   m.g.position.set(px, y, pz);
   const def = VEH[kind];
   const v = { kind, cls, def, m, group: m.g, pos: m.g.position, vel: V3(), hp: def.hp, maxHp: def.hp, radius: def.radius, yaw, aimYaw: yaw, aimPitch: .12,
@@ -1996,7 +2019,7 @@ function updateProjectiles(dt) {
         p.seekT = (p.seekT || 0) - dt;
         if (p.seekT <= 0) { p.seekT = .15; p.target = acquireMissileTarget(p.pos, _c.copy(p.vel).normalize(), 70 * DEG, 1100); }
       }
-      if (p.target && p.target.alive && !p.target.dying && p.age > .12) {
+      if (p.target && p.target.alive && !p.target.dying && p.age > (p.boost || .12)) {
         // mira no ponto de interceptação (onde o alvo vai estar), como os atiradores inimigos
         const T = p.target, tc = centerOf(T, _e), dist = tc.distanceTo(p.pos);
         const tgo = Math.min(3, dist / Math.max(60, sp));
@@ -3096,10 +3119,10 @@ function updatePlayer(dt) {
     // na torreta as setas também miram (ela não anda)
     v.aimYaw += ((keys.ArrowLeft ? 1 : 0) - (keys.ArrowRight ? 1 : 0)) * 1.6 * dt;
     v.aimPitch += ((keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0)) * 1.2 * dt;
-    v.aimPitch = clamp(v.aimPitch, -5 * DEG, 85 * DEG);
+    v.aimPitch = clamp(v.aimPitch, -30 * DEG, 85 * DEG);
     const ys = easy() ? 1.25 : 1;
     v.turYaw = followAngle(v.turYaw, ptYaw, 14, AA.yawRate * ys, 0, dt);
-    v.gunPitch = clamp(v.gunPitch + clamp((clamp(ptPitch, -5 * DEG, 85 * DEG) - v.gunPitch) * 14, -AA.pitchRate * ys, AA.pitchRate * ys) * dt, -5 * DEG, 85 * DEG);
+    v.gunPitch = clamp(v.gunPitch + clamp((clamp(ptPitch, -30 * DEG, 85 * DEG) - v.gunPitch) * 14, -AA.pitchRate * ys, AA.pitchRate * ys) * dt, -30 * DEG, 85 * DEG);
     v.m.yaw.rotation.y = v.turYaw; v.m.pitch.rotation.x = -v.gunPitch;
     v.vel.set(0, 0, 0);
     dirFrom(v.turYaw, v.gunPitch, v.gunDir);
@@ -3361,7 +3384,7 @@ function supportStep(v, dt) {
   const [ty, tp] = anglesTo(gp, lp);
   const rate = .45 + .55 * sk;
   v.turYaw = followAngle(v.turYaw ?? v.aimYaw, ty, 10, AA.yawRate * rate, 0, dt);
-  v.gunPitch = clamp((v.gunPitch ?? 0) + clamp((clamp(tp, -5 * DEG, 85 * DEG) - (v.gunPitch ?? 0)) * 10, -AA.pitchRate * rate, AA.pitchRate * rate) * dt, -5 * DEG, 85 * DEG);
+  v.gunPitch = clamp((v.gunPitch ?? 0) + clamp((clamp(tp, -30 * DEG, 85 * DEG) - (v.gunPitch ?? 0)) * 10, -AA.pitchRate * rate, AA.pitchRate * rate) * dt, -30 * DEG, 85 * DEG);
   if (v.cls === 'turret') { v.m.yaw.rotation.y = v.turYaw; v.m.pitch.rotation.x = -v.gunPitch; }
   else if (v.cls === 'tank') { v.m.turret.rotation.y = v.turYaw - v.yaw; if (v.m.rws) v.m.rws.rotation.x = -v.gunPitch; }
   else if (v.cls === 'heli') { v.yaw = followAngle(v.yaw, v.turYaw, 2, 1.2, 0, dt); v.group.rotation.y = v.yaw; }
@@ -3472,11 +3495,11 @@ function supFire(v, wi, tgt) {
   if (w.kind === 'laser') { const as = (G.ai ||= {})[v.kind] ||= { shots: 0, hits: 0, kills: 0 }; as.shots++; G.curSrcV = v.kind; fireLaser(v, w, muzzleWorld(v, wi), v.gunDir.clone(), 'sup'); return; }
   if (w.ammo !== undefined) { if (v.ammo[wi] <= 0) return; v.ammo[wi]--; }
   const from = muzzleWorld(v, wi), dir = v.gunDir.clone();
-  if (w.kind === 'missile' && v.sup && v.sup.blocked > 0) { dir.y += .9; dir.normalize(); } // lançamento em arco por cima da base
+  if (w.kind === 'missile' && ((v.sup && v.sup.blocked > 0) || v.cls === 'tank')) { dir.y = Math.max(dir.y, 0) + (v.cls === 'tank' ? .75 : .9); dir.normalize(); } // lançamento em arco
   if (w.spread) { const s2 = w.spread * DEG; dir.x += rand(-s2, s2); dir.y += rand(-s2, s2); dir.z += rand(-s2, s2); dir.normalize(); }
   const p = spawnProjectile({ pos: from, vel: dir.multiplyScalar(w.kind === 'missile' ? 45 : w.speed), owner: 'p', kind: w.kind, dmg: w.dmg, splash: w.splash || 0, life: w.kind === 'bullet' ? 2.2 : 7, maxSpeed: w.speed });
   p.src = 'sup'; p.srcV = v.kind; const as = (G.ai ||= {})[v.kind] ||= { shots: 0, hits: 0, kills: 0 }; as.shots++;
-  if (w.kind === 'missile') { p.target = tgt; sfx('missile', .5, from); } else if (Math.random() < .3) sfx('gun', .3, from);
+  if (w.kind === 'missile') { p.target = tgt; if (v.cls === 'tank' || (v.sup && v.sup.blocked > 0)) p.boost = .5; sfx('missile', .5, from); } else if (Math.random() < .3) sfx('gun', .3, from);
   for (let i = 0; i < 2; i++) FIRE.spawn(from.x, from.y, from.z, rand(-2, 2), rand(-2, 2), rand(-2, 2), .06, 1.4, .4, 7, 4.5, 1.5, 3, 1, .2, 1, 0, 0);
 }
 
@@ -3654,7 +3677,8 @@ function fire(v, wi) {
   if (w.kind !== 'missile' && v.gunDir && v.gunDir.lengthSq() > .5 && v.cls !== 'heli' && dir.angleTo(v.gunDir) > 2.5 * DEG) dir.copy(v.gunDir);
   let mTarget = null;
   if (w.kind === 'missile') {
-    if (w.fromBarrel) v.m.muzzles[wi][0].parent.getWorldDirection(dir);
+    // todos lançam na direção da MIRA; veículos de chão lançam em arco (para cima e para frente) e só depois perseguem
+    if (v.cls === 'tank') { dir.y = Math.max(dir.y, 0) + .75; dir.normalize(); }
     mTarget = (G.lock && G.locked && G.lock.alive && !G.lock.dying) ? G.lock : null;
     // perseguidor: sem trava, pega o inimigo mais alinhado com a mira (cone de 60°); se não houver, procura em voo
     if (!mTarget) mTarget = acquireMissileTarget(from, _e.copy(G.aimPoint).sub(from).normalize(), 60 * DEG, 1000);
@@ -3664,7 +3688,7 @@ function fire(v, wi) {
   if (w.spread) { const s = w.spread * DEG; dir.x += rand(-s, s); dir.y += rand(-s, s); dir.z += rand(-s, s); dir.normalize(); }
   const vel = dir.clone().multiplyScalar(w.kind === 'missile' ? 45 : w.speed).add(v.vel);
   const p = spawnProjectile({ pos: from, vel, owner: 'p', kind: w.kind, dmg: w.dmg, splash: w.splash || 0, life: w.kind === 'bullet' ? 2.2 : 7, gravity: w.kind === 'shell' ? 1 : 0, maxSpeed: w.speed });
-  if (w.kind === 'missile') { p.target = mTarget; if (w.fromBarrel) p.turn = 3.2; if (w.seek) p.turn = w.turn || 3.8; if (w.turn) p.small = true; sfx('missile', w.turn ? .45 : .8); }
+  if (w.kind === 'missile') { p.target = mTarget; if (v.cls === 'tank') p.boost = .5; if (w.fromBarrel) p.turn = 3.2; if (w.seek) p.turn = w.turn || 3.8; if (w.turn) p.small = true; sfx('missile', w.turn ? .45 : .8); }
   else if (w.kind === 'shell') { sfx('cannon', 1); G.shake += .5; }
   if (w.kind === 'missile' && v.cls === 'tank') G.shake += .35;
   else sfx('gun', .55);
@@ -3970,7 +3994,7 @@ function startMission(m, arcadeVeh) {
   if (m.arcade) G.arcadeVeh = arcadeVeh;
   player = vehicles[0]; G.shake = 0;
   buildFlares();
-  setupCorridors(m.arcade ? { dirs: 3 } : m); G.vehPanel = false; setTimeout(() => { renderVehPanel(); renderAiPanel(); if (AIM.on) setAiMode(true); }, 0);
+  setupCorridors(m.arcade ? { dirs: 3 } : m); clearSightlines(); G.vehPanel = false; setTimeout(() => { renderVehPanel(); renderAiPanel(); if (AIM.on) setAiMode(true); }, 0);
   objectives = m.objectives.map(o => Object.assign({}, o, { prog: 0, done: false, idx: 0 }));
   waveIdx = 0; waveDelay = 0; hintIdx = 0;
   G.zoom = 1; G.locked = false; G.lockP = 0; G.holding = false; G.autoAim = false; G.autoTgt = null; G.camInit = false; G.guide = false; G.eDmg = 1; G.eRate = 1; G.convoyLeft = 0; skyFade = null;
@@ -4781,4 +4805,4 @@ frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); } }
 upgradeTextures();
 if (/[?&]bot=1/.test(location.search)) G.bot = true;
-window.__CH = { AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
+window.__CH = { projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
