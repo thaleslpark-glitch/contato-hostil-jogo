@@ -227,7 +227,7 @@ const DEFAULT_GFX = {
   shadowBias: -0.0005, shadowNormalBias: 0.5, shadowRange: 170,
   skyTop: '#2d6ad6', skyHorizon: '#bdd8f0', skyGround: '#6b6f68', stars: 0,
   fogSync: true, fogColor: '#bdd8f0', fogDensity: 0.0010,
-  flares: true, flareSize: 1.7, flareStrength: 1, flareBoom: 1, flareTwinkle: .25, flareSpin: .6,
+  gunAssist: 6, gunSeek: 3, flares: true, flareSize: 1.7, flareStrength: 1, flareBoom: 1, flareTwinkle: .25, flareSpin: .6,
   starExtra: .6, starFx: false, starRays: 6, starAngle: 15, starLen: 2.2, starStrength: 1.3, starThr: 1.2, starDisp: .3, starSpin: .35, starTwinkle: .3, starCenter: .5,
   exposure: 1.0, toneMap: 'ACES', bloom: true, bloomStrength: 0.6, bloomRadius: 0.45, bloomThreshold: 0.9,
   dynLights: true, explLight: 1.0, explColor: '#ffa050', fireBright: 1.0, particles: 1.0,
@@ -275,7 +275,7 @@ const PRESETS = {
   'Tempestade': { baseColor: '#5a6470', baseInt: 0.3, skyLight: '#8a949e', groundLight: '#2a2a2a', hemiInt: 0.7, sunColor: '#c8d0d8', sunInt: 0.9, sunAz: 100, sunEl: 60, shadowStrength: 0.35, skyTop: '#3c434b', skyHorizon: '#78828c', skyGround: '#3a3d40', fogColor: '#6e7882', fogDensity: 0.0035, exposure: 0.95 },
   'Céu Ossari': { baseColor: '#3a1a4a', baseInt: 0.3, skyLight: '#b06aff', groundLight: '#103020', hemiInt: 0.7, sunColor: '#7dff9a', sunInt: 2.6, sunAz: 320, sunEl: 22, skyTop: '#1a0630', skyHorizon: '#c04aa0', skyGround: '#20102a', fogColor: '#7a3a8a', fogDensity: 0.0016, bloomStrength: 1.0, explColor: '#a0ff60', stars: 0.5 }
 };
-const KEEP_KEYS = ['flareBoom', 'turretEdge', 'edgeBand', 'edgeSpeed', 'flares', 'flareSize', 'flareStrength', 'flareTwinkle', 'flareSpin', 'starExtra', 'starSpin', 'starTwinkle', 'starCenter', 'starFx', 'starRays', 'starAngle', 'starLen', 'starStrength', 'starThr', 'starDisp', 'particles', 'sens', 'invertY', 'missionLighting', 'shadows', 'searchShadow', 'ctrl', 'aimAssist', 'padSens', 'wheelSens', 'ownFx', 'heliCam', 'mouseMode', 'cursorTurn', 'pbr', 'autoQ', 'groundK'];
+const KEEP_KEYS = ['gunAssist', 'gunSeek', 'flareBoom', 'turretEdge', 'edgeBand', 'edgeSpeed', 'flares', 'flareSize', 'flareStrength', 'flareTwinkle', 'flareSpin', 'starExtra', 'starSpin', 'starTwinkle', 'starCenter', 'starFx', 'starRays', 'starAngle', 'starLen', 'starStrength', 'starThr', 'starDisp', 'particles', 'sens', 'invertY', 'missionLighting', 'shadows', 'searchShadow', 'ctrl', 'aimAssist', 'padSens', 'wheelSens', 'ownFx', 'heliCam', 'mouseMode', 'cursorTurn', 'pbr', 'autoQ', 'groundK'];
 const easy = () => S.ctrl !== 'Clássico';
 const S = Object.assign({}, DEFAULT_GFX, PRESETS['Noite Ossari (retrô)'], { preset: 'Noite Ossari (retrô)' }, store.get('ch_gfx8', {}));
 
@@ -2022,6 +2022,9 @@ function updateProjectiles(dt) {
     const p = projectiles[i];
     p.prev.copy(p.pos); p.age += dt; p.life -= dt; G.curSrc = p.src || null; G.curSrcV = p.srcV || null;
     if (p.gravity) p.vel.y -= 9.8 * p.gravity * dt;
+    if (p.gseek) { const T = p.gseek; if (!T.alive || T.dying) p.gseek = null; else {
+      const sp = p.vel.length(); _ga.copy(p.vel).divideScalar(sp); centerOf(T, _gb); if (T.vel) _gb.addScaledVector(T.vel, Math.min(1, _gb.distanceTo(p.pos) / sp));
+      _gb.sub(p.pos).normalize(); if (_ga.dot(_gb) > .9) { _ga.lerp(_gb, Math.min(1, S.gunSeek * dt)).normalize(); p.vel.copy(_ga).multiplyScalar(sp); } else p.gseek = null; } }
     if (p.kind === 'missile') {
       const sp = Math.min(p.maxSpeed, p.vel.length() + 220 * dt);
       // todo míssil do jogador é perseguidor: sem alvo (ou alvo morto), procura outro em voo
@@ -3711,6 +3714,19 @@ function acquireMissileTarget(from, dir, cone, range) {
   }
   return best;
 }
+// METRALHADORA PERSEGUIDORA: se a cruz está perto de um inimigo (cone de S.gunAssist graus), a rajada sai
+// para o ponto de interceptação e cada projétil ainda corrige a rota em voo, de leve, até o alvo
+const _ga = new THREE.Vector3(), _gb = new THREE.Vector3();
+function gunAssistTarget(from, speed, vel) {
+  const cone = S.gunAssist * DEG; let best = null, ba = cone;
+  for (const e of enemies) {
+    if (!e.alive || e.dying || !e.hostile) continue;
+    const c = centerOf(e, _gb), d = c.distanceTo(camera.position); if (d > 1000) continue;
+    const a = _ga.copy(c).sub(camera.position).normalize().angleTo(G.camDir) - Math.atan((e.radius || 3) / d); // conta o tamanho do alvo
+    if (a < ba) { ba = a; best = e; }
+  }
+  G.gunAssist = best; return best;
+}
 function fire(v, wi) {
   const w = v.def.weapons[wi];
   if (G.bot && aiHold()) return;
@@ -3734,10 +3750,16 @@ function fire(v, wi) {
     if (!mTarget) mTarget = acquireMissileTarget(from, _e.copy(G.aimPoint).sub(from).normalize(), 60 * DEG, 1000);
     if (!mTarget) mTarget = acquireMissileTarget(from, dir, 60 * DEG, 1000);
   }
+  let gTarget = null;
+  if (w.kind === 'bullet' && S.gunAssist > 0) {
+    gTarget = gunAssistTarget(from, w.speed, v.vel);
+    if (gTarget) { leadPoint(gTarget, from, w.speed, v.vel, _ga); dir.copy(_ga.sub(from).normalize()); }
+  }
   if (w.kind === 'shell') { const dist = G.aimPoint.distanceTo(from), t = dist / w.speed; dir.y += .5 * 9.8 * t * t / Math.max(dist, 1); dir.normalize(); }
   if (w.spread) { const s = w.spread * DEG; dir.x += rand(-s, s); dir.y += rand(-s, s); dir.z += rand(-s, s); dir.normalize(); }
   const vel = dir.clone().multiplyScalar(w.kind === 'missile' ? 45 : w.speed).add(v.vel);
   const p = spawnProjectile({ pos: from, vel, owner: 'p', kind: w.kind, dmg: w.dmg, splash: w.splash || 0, life: w.kind === 'bullet' ? 2.2 : 7, gravity: w.kind === 'shell' ? 1 : 0, maxSpeed: w.speed });
+  if (gTarget) p.gseek = gTarget;
   if (w.kind === 'missile') { p.target = mTarget; if (v.cls === 'tank') p.boost = .5; if (w.fromBarrel) p.turn = 3.2; if (w.seek) p.turn = w.turn || 3.8; if (w.turn) p.small = true; sfx('missile', w.turn ? .45 : .8); }
   else if (w.kind === 'shell') { sfx('cannon', 1); G.shake += .5; }
   if (w.kind === 'missile' && v.cls === 'tank') G.shake += .35;
@@ -4639,6 +4661,8 @@ function buildGui() {
   f6.add(S, 'particles', .2, 2, .05).name('Quantidade de partículas').onChange(on);
   f6.add(S, 'ownFx', 0, 1, .05).name('Fumaça/fogo do meu veículo (opacidade)').onChange(on);
   const f7 = gui.addFolder('Controles'); f7.close();
+  f7.add(S, 'gunAssist', 0, 15, .5).name('Metralhadora: cone perseguidor (°)');
+  f7.add(S, 'gunSeek', 0, 10, .1).name('Metralhadora: correção em voo');
   f7.add(S, 'ctrl', ['Fácil', 'Clássico']).name('Modo de controle').onChange(() => { on(); syncCtrlUi(); });
   f7.add(S, 'aimAssist', 0, 1, .05).name('Assistência de mira (Fácil)').onChange(on);
   f7.add(S, 'wheelSens', .3, 3, .05).name('Força da roda (subir/descer)').onChange(on);
@@ -4806,6 +4830,8 @@ function frame() {
   if ((G.aiPT = (G.aiPT || 0) + 1) % 20 === 0) renderAiPanel(true);
   if (G.state === 'play' && !G.paused) approachAlerts(dt);
   updateAiBeams();
+  if (G.state === 'play' && player && player.alive && S.gunAssist > 0 && player.def.weapons.some(w => w.kind === 'bullet')) { // cruz fica vermelha e se fecha: rajada vai perseguir
+    const on = !!gunAssistTarget(camera.position, 600, player.vel); if (on !== G.magOn) { G.magOn = on; $('cross').classList.toggle('mag', on); } }
   if (running) {
     updatePlayer(dt);
     for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt);
