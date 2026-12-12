@@ -174,6 +174,13 @@ bloom.compositeMaterial.uniforms.bloomFactors.value = [1.0, .8, .32, .03, 0]; //
 { const hp = bloom.materialHighPassFilter; hp.fragmentShader = hp.fragmentShader.replace(/gl_FragColor = mix\( outputColor, texel, alpha \);/,
     'gl_FragColor = mix( outputColor, texel, alpha ); { float m = max(max(gl_FragColor.r, gl_FragColor.g), gl_FragColor.b); gl_FragColor.rgb *= 1.6 / (1.6 + max(m - 1.0, 0.0) * 1.4); }'); hp.needsUpdate = true;
   if (!/1\.6 \/ \(1\.6/.test(hp.fragmentShader)) console.warn('bloom: compressão não aplicada'); }
+// CAUSA RAIZ da luz quadrada: o desfoque do UnrealBloomPass corta a gaussiana em 1σ (raio = sigma), onde o peso ainda é 60%
+// → o borrão de um ponto vira uma caixa. Troca por núcleos que vão até 2,5σ (mesmo sigma): queda suave e redonda.
+bloom.separableBlurMaterials.forEach((old, i) => {
+  const sig = [3, 5, 7, 9, 11][i], R = Math.ceil(sig * 2.5), m = bloom.getSeperableBlurMaterial(R), co = [];
+  for (let k = 0; k < R; k++) co.push(.39894 * Math.exp(-.5 * k * k / (sig * sig)) / sig);
+  m.uniforms.gaussianCoefficients.value = co; m.uniforms.invSize.value = old.uniforms.invSize.value; old.dispose(); bloom.separableBlurMaterials[i] = m;
+});
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 // filtro final: tonalidade principal do cenário + visual de placa 3D antiga
@@ -799,7 +806,6 @@ function updateFlares() {
   const fade = (f, target) => { f.cur = (f.cur || 0) + (target - (f.cur || 0)) * Math.min(1, fdt * 6); return f.cur; }; // aparece e some em degradê
   for (const f of FLARES) {
     const sp = f.sp;
-    if (inMenu && f.ship == null) { sp.visible = false; f.cur = 0; continue; } // tela inicial: só as naves têm estrela
     if (!on || !f.alive()) { if (fade(f, 0) < .01 || !on) { sp.visible = false; f.cur = on ? f.cur : 0; continue; } }
     const p = f.pos(_fl1), toC = _fl4.copy(camera.position).sub(p); const dist = toC.length(); toC.divideScalar(dist || 1);
     // fora da tela ou atrás da câmera
@@ -849,11 +855,17 @@ function enforceShadowBudget() {
 function applyVehLights() {
   if (typeof S === 'undefined') return;
   BEAM_MAT.uniforms.uOpacity.value = S.beams;
+  // UMA vaga fixa de sombra para faróis de veículo: passa para o farol do veículo pilotado (ou fica no anterior se ele não tiver farol).
+  // O número de luzes com sombra NUNCA muda na troca de veículo — mudar esse número recompila todos os shaders (travava ~9 s).
+  const cand = VEH_LIGHTS.filter(h => h.kind !== 'tower' && !h.noShadow);
+  const mine = cand.find(h => h.v === player && !h.dead);
+  if (mine) G.shadowHead = mine; else if (!G.shadowHead || !cand.includes(G.shadowHead)) G.shadowHead = cand[0] || null;
   for (const h of VEH_LIGHTS) {
-    if (h.dead) { killLight(h.L); continue; }
     const tw = h.kind === 'tower', on = tw ? S.towerLight : S.headlights;
+    h.L.castShadow = tw ? (on && !h.noShadow && S.towerShadows) : (S.headShadows && h === G.shadowHead);
+    if (h.dead) { killLight(h.L); continue; }
     h.L.intensity = on ? (tw ? S.towerInt : S.headInt) : 0;
-    h.L.castShadow = on && !h.noShadow && (tw ? S.towerShadows : S.headShadows && h.v === player); // só o veículo pilotado
+    if (h.L.castShadow && h.L.shadow) { h.L.shadow.autoUpdate = on; }
     h.halo.visible = h.beam.visible = on;
   }
   enforceShadowBudget();
@@ -1415,17 +1427,26 @@ function buildVillage(R) {
 }
 function buildBase(R) {
   const y = R.baseH;
-  const ground = mesh(new THREE.CircleGeometry(98, 48), M.base, 0, y + .06, 0); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
-  { // degradê: o concreto vai sumindo em direção à terra até as barricadas (borda irregular, sem círculo perfeito)
-    const c = document.createElement('canvas'); c.width = c.height = 512; const g2 = c.getContext('2d'), im = g2.createImageData(512, 512);
-    for (let yy = 0; yy < 512; yy++) for (let xx = 0; xx < 512; xx++) { const dx = xx / 256 - 1, dy = yy / 256 - 1, r = Math.hypot(dx, dy) * 118, an = Math.atan2(dy, dx);
-      const n = Math.sin(an * 7) * 2.2 + Math.sin(an * 17 + 1.3) * 1.2 + Math.sin(an * 31 + 4) * .7 + (Math.random() - .5) * 2.5;
-      const a = 1 - smooth(96, 116, r + n); const q = (yy * 512 + xx) * 4; im.data[q] = im.data[q + 1] = im.data[q + 2] = 255 * clamp(a, 0, 1); im.data[q + 3] = 255; }
+  // piso da base sem círculo: um disco só, com alfa em MANCHAS (ruído fractal). O concreto é inteiro perto dos prédios,
+  // vai rachando em placas e ilhas no meio do caminho e some no relevo de pedregulhos brilhantes antes das barricadas.
+  let ground;
+  { const S2 = 1024, c = document.createElement('canvas'); c.width = c.height = S2; const g2 = c.getContext('2d'), im = g2.createImageData(S2, S2);
+    const P = new Float32Array(64 * 64).map(() => Math.random());
+    const vn = (x, z) => { const xi = Math.floor(x), zi = Math.floor(z), fx = x - xi, fz = z - zi, a = (i, j) => P[((zi + j) & 63) * 64 + ((xi + i) & 63)];
+      const sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz); return (a(0, 0) * (1 - sx) + a(1, 0) * sx) * (1 - sz) + (a(0, 1) * (1 - sx) + a(1, 1) * sx) * sz; };
+    const fbm = (x, z) => vn(x, z) * .5 + vn(x * 2.1, z * 2.1) * .27 + vn(x * 4.3, z * 4.3) * .15 + vn(x * 9.1, z * 9.1) * .08;
+    for (let yy = 0; yy < S2; yy++) for (let xx = 0; xx < S2; xx++) { const wx = (xx / S2 * 2 - 1) * 118, wz = (yy / S2 * 2 - 1) * 118, r = Math.hypot(wx, wz);
+      const n = fbm(wx / 22 + 50, wz / 22 + 50), crack = Math.abs(vn(wx / 6 + 9, wz / 6 + 3) - .5);
+      let a = 1 - smooth(38, 104, r + (n - .5) * 70); // borda totalmente irregular: ilhas e baías de 30–40 m
+      a = smooth(.25, .6, a + (n - .5) * .5); if (a > .05 && a < .95 && crack < .03) a *= .2; // rachaduras na transição
+      const q = (yy * S2 + xx) * 4; im.data[q] = im.data[q + 1] = im.data[q + 2] = 255 * clamp(a, 0, 1); im.data[q + 3] = 255; }
     g2.putImageData(im, 0, 0); const am = new THREE.CanvasTexture(c);
-    const fm = M.base.clone(); fm.transparent = true; fm.alphaMap = am; fm.depthWrite = false; fm.userData.shared = true;
-    const fade = mesh(new THREE.RingGeometry(94, 118, 96, 1), fm, 0, y + .05, 0); fade.rotation.x = -Math.PI / 2; fade.receiveShadow = true; fade.renderOrder = -1;
-    // RingGeometry: UV planar de -1..1 sobre o raio externo -> alfa radial bate com a textura
-    world.add(fade); }
+    const fm = M.base.clone(); fm.alphaMap = am; fm.alphaTest = .5; fm.userData.shared = true; // alphaTest: borda nítida de placa quebrada, sem transparência pesada
+    ground = mesh(new THREE.CircleGeometry(118, 96), fm, 0, y + .06, 0); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+    // CircleGeometry: UV planar 0..1 sobre o diâmetro -> bate com o canvas
+    // poeira/cascalho por cima da borda: anel translúcido do mesmo pó para suavizar a junção concreto→pedregulho
+    const dm = new THREE.MeshStandardMaterial({ color: '#7a6a55', roughness: 1, transparent: true, depthWrite: false, alphaMap: am, opacity: .35 }); dm.userData.shared = true;
+    const dust = mesh(new THREE.CircleGeometry(120, 96), dm, 0, y + .04, 0); dust.rotation.x = -Math.PI / 2; dust.scale.setScalar(1.04); dust.receiveShadow = true; world.add(dust); }
   TEX.concrete.repeat.set(1, 1);
   world.add(ground);
   // heliponto e pátio do tanque
@@ -1572,7 +1593,8 @@ function updateResources(dt) {
 }
 function drawResources() {
   let el = $('resBar'); if (!el) { el = document.createElement('div'); el.id = 'resBar'; el.style.cssText = 'margin-top:6px;font-size:12px;line-height:1.5;opacity:.92'; const o = $('obj'); if (!o) return; o.appendChild(el); }
-  el.innerHTML = `<span style="color:#ffd27a;margin-right:9px">👷 Técnicos ${G.techs || 0}/${TECH_MAX}${JOBS.length ? ' · ' + JOBS.length + ' em serviço' : ''} <small>(B: contratar ${costTxt(TECH_COST)})</small></span><br>` + Object.keys(RES_NAME).map(k => { const v = G.res[k], low = k !== 'minerio' && v < 30; return `<span style="color:${low ? '#ff7a6a' : '#cfe'};margin-right:9px">${RES_NAME[k]} ${Math.floor(v)}</span>`; }).join('');
+  const army = armyCount();
+  el.innerHTML = `<span style="color:#7dffa8;margin-right:9px">🪖 Exército ${army.ativos}/${army.total} em combate${army.espera ? ' · ' + army.espera + ' em espera' : ''}</span><span style="color:#ff8a7a">☠ Inimigos ${army.ini} (✈ ${army.ar} · ⛟ ${army.chao})</span><br><span style="color:#ffd27a;margin-right:9px">👷 Técnicos ${G.techs || 0}/${TECH_MAX}${JOBS.length ? ' · ' + JOBS.length + ' em serviço' : ''} <small>(B: contratar ${costTxt(TECH_COST)})</small></span><br>` + Object.keys(RES_NAME).map(k => { const v = G.res[k], low = k !== 'minerio' && v < 30; return `<span style="color:${low ? '#ff7a6a' : '#cfe'};margin-right:9px">${RES_NAME[k]} ${Math.floor(v)}</span>`; }).join('');
 }
 function baseSupply(name) { let a = 0, n = 0; for (const b of buildings) if (b.name === name) { n++; if (b.alive) a += Math.max(0, b.hp) / b.maxHp; } return n ? a / n : 1; }
 function baseIntegrity() {
@@ -1829,14 +1851,14 @@ const vehicles = [];
 // campo de visão livre: tira árvores e pedras altas dos corredores por onde os inimigos de chão chegam
 // (±9° até 560 m) e de perto dos heliportos/pátios, para que nada fique entre a mira e o alvo
 const _hz = new THREE.Matrix4().makeScale(0, 0, 0);
-function hideEnv(o) { for (const [im, idx] of o.parts || []) { im.setMatrixAt(idx, _hz); im.instanceMatrix.needsUpdate = true; } o.alive = false; }
+function hideEnv(o) { for (const [im, idx] of o.parts || []) { im.setMatrixAt(idx, _hz); im.instanceMatrix.needsUpdate = true; } for (const g of o.objs || []) g.visible = false; if (o.glow) for (const g of o.glow) g.visible = false; o.alive = false; } // nunca deixa objeto visível e 'morto' (fantasma que o tiro atravessa)
 function clearSightlines() {
   const dirs = (G.groundDirs || []).map(a => a * DEG); let n = 0;
   for (const o of ENV.list) {
     if (!o.alive || (o.h || 0) < 1.2) continue;
     const d = Math.hypot(o.x, o.z); let hit = false;
     if (d > 90 && d < 560) { const az = Math.atan2(o.x, o.z); for (const a of dirs) if (Math.abs(angDiff(az, a)) < 9 * DEG + 6 / d) { hit = true; break; } }
-    if (!hit) for (const k in PADS) { const pd = PADS[k]; if (Math.hypot(o.x - pd[0], o.z - pd[1]) < 26) { hit = true; break; } }
+    if (!hit) for (const k in PADS) { const pd = PADS[k]; if (Math.hypot(o.x - pd[0], o.z - pd[1]) < (o.prop ? (o.r || 2) + 6 : 26)) { hit = true; break; } } // objetos da base (caminhões, caixas, postes) só saem se estiverem EM CIMA da área do veículo
     if (hit) { hideEnv(o); n++; }
   }
   return n;
@@ -1972,7 +1994,8 @@ function spawnEnemy(kind, opt = {}) {
   const e = { kind, def, mesh: mesh3, pos: mesh3.position, vel: V3(), hp: def.hp, maxHp: def.hp, radius: def.radius, alive: true, dying: false, t: 0, cd: rand(.5, 2), state: 'attack', hostile: kind !== 'power', ptype: opt.ptype };
   if (kind === 'dropship' && G.mission && G.mission.bossHp) e.hp = e.maxHp = Math.round(def.hp * G.mission.bossHp);
   const ground = kind === 'crawler' || kind === 'buggy';
-  const az = (ground ? pick(G.groundDirs || [region.spawnAz]) + rand(-7, 7) : pick(G.airDirs || [region.spawnAz]) + rand(-30, 30)) * DEG;
+  const az = (ground ? (Math.random() < .65 && G.waveGround !== undefined ? G.waveGround : pick(G.groundDirs || [region.spawnAz])) + rand(-7, 7)
+    : pick(G.airDirs || [region.spawnAz]) + (G.waveRot || 0) + (G.wavePincer && Math.random() < .5 ? 180 : 0) + rand(-30, 30)) * DEG;
   if (opt.pos) e.pos.copy(opt.pos);
   else if (kind === 'drone' && opt.far) {
     const r = spawnR(true) * rand(.88, 1); e.center = V3(Math.sin(az) * r, 0, Math.cos(az) * r); e.alt = rand(60, 120); e.orbitR = 20; e.orbitS = .6; e.phase = 0; e.diveT = opt.dive ?? rand(0, 3);
@@ -2070,8 +2093,12 @@ function huntTarget() {
 }
 function pickTarget(e) {
   const alive = buildings.filter(b => b.alive && !b.civil);
+  if (G.state === 'menu') return menuAiPick(); // tela inicial: seguem a estratégia da rodada
   if (e && !e.role) e.role = Math.random() < ECMD.pBase ? 'base' : 'player';
   const wantBase = e && e.role === 'base';
+  // prioridade: radar e veículo do jogador; depois estruturas vitais (gerador, combustível, munição, comando)
+  if (wantBase) { const radar = alive.find(b => b.name === 'Radar'); if (radar && Math.random() < .7) return radar;
+    for (const n of ['Gerador', 'Combustível', 'Munição', 'Centro de comando']) { const c = alive.filter(b => b.name === n); if (c.length && Math.random() < .75) return pick(c); } }
   if (player && player.alive && (!wantBase || !alive.length)) return huntTarget();
   if (!alive.length) return player;
   // atacantes da base preferem o prédio mais próximo (e de vez em quando outro, para espalhar o dano)
@@ -2083,15 +2110,85 @@ function centerOf(t, out) {
   if (t.def && t.def.cam) out.y += t.def.cam.pivot * .6 + 1;
   return out;
 }
+// tela inicial = campo de teste da IA atacando a base: o tiro causa dano de verdade (prédios, postes, cerca)
+// energia da base: a iluminação depende do GERADOR. Gerador ferido = luzes mais fracas e piscando; destruído = quase escuro.
+function updateBasePower(dt) {
+  const gen = baseSupply('Gerador'), f = .12 + .88 * smooth(.05, .7, gen);
+  G.basePower = f;
+  for (const l of COLOR_LIGHTS) { if (l.userData.dead || l.userData.base === undefined) continue;
+    let k = f; if (gen < .6 && Math.random() < (.6 - gen) * dt * 6) k *= rand(0, .4); // piscadas de queda de tensão
+    l.intensity = l.userData.base * k; }
+  for (const [bulb, h] of COLOR_HALOS) { if (h && h.visible) h.material.opacity = .9 * f; }
+}
+function menuHit(at, b) {
+  if (G.state !== 'menu') return;
+  if (b && b.pole) { hitEnv(b.pole, 12, at); return; }
+  if (b && b.alive) damageBuilding(b, 15, at.clone());
+  envQuery(at.x, at.z, 2.5, o => hitEnv(o, 10, at));
+}
+// rodadas de teste: cada rodada uma estratégia; mede quanto tempo a base leva para cair e guarda o resultado
+const MENU_STRATS = {
+  apagar: { nome: 'Apagar as luzes', ordem: ['POSTES', 'Gerador', 'Radar'] },
+  foco: { nome: 'Foco no gerador', ordem: ['Gerador', 'Combustível', 'Munição', 'Radar', 'Centro de comando'] },
+  defesas: { nome: 'Cegar a defesa', ordem: ['Radar', 'Centro de comando', 'Gerador'] },
+  suprimentos: { nome: 'Cortar suprimentos', ordem: ['Combustível', 'Munição', 'Mineração', 'Hangar'] },
+  espalhado: { nome: 'Ataque espalhado', ordem: [] }
+};
+const MAI = { strat: null, t: 0, done: false, wait: 0 };
+// poste como alvo de nave (mesma interface de um prédio: pos, raio, vivo)
+function poleTarget(o) { return { pos: V3(o.x, o.y + o.h * .8, o.z), vel: V3(), radius: 1.5, height: o.h, baseY: o.y, isBuilding: true, pole: o, get alive() { return o.alive; }, name: 'Poste' }; }
+function menuAiPick() {
+  const alive = buildings.filter(b => b.alive && !b.civil); if (!alive.length) return null;
+  const S1 = MENU_STRATS[MAI.strat] || MENU_STRATS.espalhado;
+  // em toda rodada o primeiro objetivo é apagar a base: derrubar os postes; depois segue a estratégia
+  { const ps = ENV.list.filter(o => o.type === 'pole' && o.alive); if (ps.length && Math.random() < .8) return poleTarget(pick(ps)); }
+  for (const n of S1.ordem) {
+    if (n === 'POSTES') { const ps = ENV.list.filter(o => o.type === 'pole' && o.alive); if (ps.length) return poleTarget(pick(ps)); continue; }
+    const c = alive.filter(b => b.name === n); if (c.length) return Math.random() < .8 ? pick(c) : pick(alive); }
+  return pick(alive);
+}
+function menuAi(dt) {
+  if (!MAI.strat) { const ks = Object.keys(MENU_STRATS), hist = store.get('ch_menu_ai') || []; MAI.strat = ks[hist.length % ks.length]; MAI.t = 0; MAI.done = false; }
+  MAI.t += dt;
+  const ib = baseIntegrity(), el = $('menuAi');
+  if (el) el.textContent = `Teste de IA · ${MENU_STRATS[MAI.strat].nome} · base ${Math.round(ib * 100)}% · ${Math.round(MAI.t)} s`;
+  if (!MAI.done && (ib < .3 || MAI.t > 240)) { MAI.done = true; MAI.wait = 5;
+    const hist = store.get('ch_menu_ai') || []; hist.push({ estrategia: MAI.strat, segundos: Math.round(MAI.t), base: Math.round(ib * 100) }); store.set('ch_menu_ai', hist.slice(-40));
+    console.log('[teste IA]', MAI.strat, Math.round(MAI.t) + ' s', 'base ' + Math.round(ib * 100) + '%'); }
+  if (MAI.done && (MAI.wait -= dt) <= 0) { MAI.strat = null; clearEntities(); buildWorld(REGIONS[0]); } // reconstrói a base e começa outra rodada
+}
+// tela inicial: rajada só visual (traçante + faíscas onde bate), sem projétil nem dano
+function menuTracer(e) {
+  _a.copy(e.vel).normalize(); e.gun = ((e.gun || 0) + 1) % 2;
+  _c.set(-_a.z, 0, _a.x).normalize().multiplyScalar(e.gun ? 2.2 : -2.2);
+  const from = e.pos.clone().addScaledVector(_a, e.radius + 1).add(_c), dir = _a.clone(); dir.x += rand(-.02, .02); dir.y += rand(-.02, .02); dir.z += rand(-.02, .02); dir.normalize();
+  let hit = null, hb = null;
+  for (let d = 6; d < 420; d += 4) { const x = from.x + dir.x * d, y = from.y + dir.y * d, z = from.z + dir.z * d;
+    for (const b of buildings) if (b.alive && Math.hypot(x - b.pos.x, z - b.pos.z) < b.radius && y < b.baseY + b.height) { hb = b; break; }
+    if (!hb) envQuery(x, z, 1.2, o => { if (!hb && o.type === 'pole' && y < o.y + o.h + 1.2) hb = { pole: o }; });
+    if (hb) { hit = V3(x, y, z); break; }
+    if (y <= heightAt(x, z) + .3) { hit = V3(x, heightAt(x, z) + .3, z); break; } }
+  const L = hit ? hit.distanceTo(from) : 120;
+  // UM projétil de plasma: cabeça brilhante que viaja do canhão até o impacto (sem rastro de vários tiros)
+  FIRE.spawn(from.x, from.y, from.z, 0, 0, 0, .07, 4.5, 2, 6, 2, 5, 3, 1, 4, 1, 0, 0); // clarão na asa
+  const sp = 460, T = L / sp, P0 = from.clone(), H = hit ? hit.clone() : null, bolt = { pos: from.clone() }; const Lt = grabLight(bolt, '#ff70d0', 260, T + .05);
+  fx.push({ t: 0, dur: Math.max(.05, T), update(k) { bolt.pos.copy(P0).addScaledVector(dir, L * k); const p = bolt.pos;
+      FIRE.spawn(p.x, p.y, p.z, 0, 0, 0, .03, 2.4, 2.0, 6, 1.6, 4.5, 6, 1.6, 4.5, 1, 0, 0); },
+    end() { if (Lt) Lt.follow = null; if (!H) return; menuHit(H, hb); for (let i = 0; i < 8; i++) FIRE.spawn(H.x, H.y, H.z, rand(-9, 9), rand(2, 12), rand(-9, 9), rand(.15, .35), .7, .1, 6, 1.6, 4.5, 3, .6, 3, 1, 1, 18);
+      if (Math.random() < .5) SMOKE.spawn(H.x, H.y, H.z, rand(-1, 1), rand(1, 3), rand(-1, 1), rand(.6, 1.2), .6, 2.6, .55, .48, .38, .6, .55, .48, .6, 2, 1); grabLight({ pos: H }, '#ff70d0', 400, .12); } });
+  sfx('plasma', .25, from);
+}
 function fireForward(e, speed, dmg) {
+  if (G.state === 'menu') { menuTracer(e); return; }
   if (G.state !== 'play') return;
   _a.copy(e.vel).normalize();
   e.gun = ((e.gun || 0) + 1) % 2;
   _c.set(-_a.z, 0, _a.x).normalize().multiplyScalar(e.gun ? 2.2 : -2.2);   // canhões nas asas, alternando
   const from = e.pos.clone().addScaledVector(_a, e.radius + 1).add(_c);
-  const s = .012 + .012 * (1.2 - Math.min(1.2, heat())); // canhões de asa vibram: rajada espalha
+  // pontaria pela dificuldade: Recruta espalha ~3×, Pesadelo quase tudo no alvo (DIFF.enemy de .5 a 1.6)
+  const s = (.012 + .012 * (1.2 - Math.min(1.2, heat()))) * clamp(1.9 - DIFF.enemy, .45, 1.6);
   const dir = _a.clone(); dir.x += rand(-s, s); dir.y += rand(-s, s); dir.z += rand(-s, s); dir.normalize();
-  spawnProjectile({ pos: from, vel: dir.multiplyScalar(speed).add(e.vel), owner: 'e', kind: 'plasma', dmg, life: 3.5 });
+  spawnProjectile({ pos: from, vel: dir.multiplyScalar(speed).add(e.vel), owner: 'e', kind: 'plasma', dmg, life: 1.8 });
   FIRE.spawn(from.x, from.y, from.z, 0, 0, 0, .07, 3, 1, 5, .6, 3.6, 1, .1, .7, 1, 0, 0);
   if (player && e.pos.distanceTo(player.pos) < 300) hitPitched(() => sfx('plasma', .9, from.clone())); else sfx('plasma', .9, from.clone());
 }
@@ -2179,7 +2276,7 @@ function updateEnemy(e, dt) {
   if (e.kind === 'fighter') {
     // IA de piloto: armas fixas no nariz; precisa alinhar a nave com o ponto de interceptação para acertar
     if (!e.skill) { e.skill = rand(.75, 1.15); e.turn = rand(1.6, 2.3) * e.skill; }
-    const boltSpeed = 230;
+    const boltSpeed = 460; // metralhadora de plasma: projétil rápido, rajadas longas (mesma base da tela inicial)
     let dest, speed = 82;
     if (e.state === 'attack' && tgt) {
       const tc = centerOf(tgt, _d);
@@ -2192,11 +2289,11 @@ function updateEnemy(e, dt) {
       speed = dist < 600 ? 66 : 84;                        // reduz para estabilizar a mira
       e.cd -= dt * (G.eRate || 1);
       const h = heat();
-      const cone = ((tgt.isBuilding ? .06 : .028) / e.skill + 2.2 / Math.max(dist, 30)) * (.5 + .5 * Math.min(1, h));  // ângulo aceitável cresce de perto
+      const cone = ((tgt.isBuilding ? .06 : .028) / e.skill + 2.2 / Math.max(dist, 30)) * (.5 + .5 * Math.min(1, h)) * (G.state === 'menu' ? 4 : 1);  // ângulo aceitável cresce de perto (menu: atiram mais, para o show)
       if (dist < 520 && ang < cone && e.cd <= 0) {
-        fireForward(e, boltSpeed, 7);
-        e.cd = .14; e.burst = (e.burst || 0) + 1;
-        if (e.burst >= Math.max(2, Math.round(1 + 4 * h))) { e.burst = 0; e.cd = 1.4 + (1.2 - Math.min(1.2, h)) * 3; }
+        fireForward(e, boltSpeed, 3);
+        e.cd = .15; e.burst = (e.burst || 0) + 1;
+        if (e.burst >= (G.state === 'menu' ? 8 : Math.max(5, Math.round(5 + 3 * h)))) { e.burst = 0; e.cd = G.state === 'menu' ? 1.1 : 1.4 + (1.2 - Math.min(1.2, h)) * 3; }
       }
       if (dist < 70 || (dist < 160 && ang > 1.2)) {      // passou do alvo: arremete e se afasta
         e.state = 'break'; e.tb = 0; e.burst = 0;
@@ -3023,6 +3120,16 @@ function punchHole(b, d, from) {
   b.holeList.forEach((q, i) => b.holeU.value[i].set(q.p.x, q.p.y, q.p.z, q.r));
   if (b.inner && !b.inner.visible) b.inner.visible = true; // o interior aparece pelos rombos
   paperBurst(p, Math.round(3 + dr * 6), b.hex, dr * 1.2, 1 + dr * .5, .15);
+  // o total aberto nas paredes acompanha a vida perdida (tiros fracos também despedaçam): Σr² ≈ (1−vida)·R·H·0,9
+  const f = Math.max(0, b.hp) / b.maxHp, want = (1 - f) * b.radius * b.height * .9;
+  let have = b.holeList.reduce((s, q) => s + q.r * q.r, 0), guard = 0;
+  while (have < want && guard++ < 4) {
+    const need = Math.sqrt(want - have);
+    if (b.holeList.length < MAX_HOLES) { const q = { p: surfacePoint(b, V3()), r: clamp(need, .6, b.radius * .55) }; q.p.y = Math.min(q.p.y, bY(b) + b.height * b.mesh.scale.y - .4); b.holeList.push(q);
+      paperBurst(q.p, Math.round(4 + q.r * 5), b.hex, q.r, 1.2, .3); have += q.r * q.r; }
+    else { const q = b.holeList.reduce((a, c) => c.r < a.r ? c : a); const r1 = Math.min(b.radius * .9, Math.hypot(q.r, need)); have += r1 * r1 - q.r * q.r; q.r = r1; if (r1 >= b.radius * .9) break; }
+  }
+  b.holeList.forEach((q, i) => b.holeU.value[i].set(q.p.x, q.p.y, q.p.z, q.r));
   b.holes = b.holeList.map(q => q.p);
 }
 // paredes caídas: a casca desmancha e fica de pé só o esqueleto (que aguenta o resto da vida do prédio)
@@ -3063,8 +3170,8 @@ function buildingStage(b, from) {
   explode(sp, .6 + b.stage * .15, { debris: b.stage >= 2 });
   paperBurst(sp, 10 + b.stage * 5, b.hex, 2.5, 1 + b.stage * .4);
   sfx('tear', .8, sp);
-  if (b.stage >= 2) breakPiece(b, from);
-  tintBuilding(b, b.stage * .22);
+  breakPiece(b, from); if (b.stage >= 2) breakPiece(b, from); if (b.stage >= 3) breakPiece(b, from); // perde pedaços desde o 1º estágio
+  tintBuilding(b, b.stage * .17);
   b.mesh.rotation.x += rand(-.025, .025) * b.stage; b.mesh.rotation.z += rand(-.025, .025) * b.stage;
   b.mesh.scale.y *= .97;
   addScorch(sp.x, bY(b), sp.z, 2 + b.stage);
@@ -3167,7 +3274,28 @@ function hitEnv(o, d, from) {
     ps.multiplyScalar(.45 + .55 * o.hp / o.maxHp); m.setMatrixAt(i, _m4b.compose(pp, pq, ps)); m.instanceMatrix.needsUpdate = true;
     for (let k = 0; k < 4; k++) SMOKE.spawn(o.x, o.y + o.h * .5, o.z, rand(-2, 2), rand(1, 3), rand(-2, 2), rand(.6, 1.2), 1, 3, .45, .42, .38, .5, .48, .45, .5, 1, -1);
   }
+  else if (o.prop && o.hp > 0 && o.objs && o.objs[0]) propWear(o, from);
   if (o.hp <= 0) destroyEnv(o, from);
+}
+// objetos da base (caminhões, caixas, barricadas) se desmancham aos poucos, como papel: amassam, escurecem, perdem pedaços
+function propWear(o, from) {
+  const f = o.hp / o.maxHp, want = f < .3 ? 3 : f < .55 ? 2 : f < .8 ? 1 : 0;
+  const g = o.objs[0];
+  while ((o.wear || 0) < want) {
+    o.wear = (o.wear || 0) + 1;
+    if (!o.wornMats) { o.wornMats = true; g.traverse(m => { if (m.isMesh && m.material && m.material.color) { m.material = m.material.clone(); m.userData.w0 = m.material.color.clone(); } }); }
+    g.traverse(m => { if (m.userData.w0) m.material.color.copy(m.userData.w0).lerp(_c.set(.07, .065, .06), o.wear * .2); });
+    // amassa e inclina para o lado oposto ao golpe
+    const ax = from ? Math.sign(o.x - from.x) || 1 : 1, az = from ? Math.sign(o.z - from.z) || 1 : 1;
+    g.rotation.z += .05 * ax * o.wear; g.rotation.x += .04 * az * o.wear; g.scale.y *= .9; g.scale.x *= rand(.93, 1.02);
+    // arranca pedaços (peças filhas) e espalha como folhas
+    const kids = []; g.traverse(m => { if (m.isMesh && m.visible && m !== g) kids.push(m); });
+    const n = Math.min(kids.length - 1, o.wear === 3 ? 3 : 1);
+    for (let i = 0; i < n; i++) { const k = kids.splice(Math.floor(Math.random() * kids.length), 1)[0]; if (!k) break; k.getWorldPosition(_d); k.visible = false;
+      paperBurst(_d, 10, o.hex || '#6b6a45', 1.2, 1.2, .4); }
+    paperBurst(_d.set(o.x, o.y + o.h * .6, o.z), 8 + o.wear * 4, o.hex || '#6b6a45', o.r * .8, 1, .3);
+    for (let k = 0; k < 3 + o.wear * 2; k++) SMOKE.spawn(o.x, o.y + o.h * .6, o.z, rand(-1, 1), rand(1, 3), rand(-1, 1), rand(.6, 1.2), 1.2, 3, .2, .19, .18, .3, .28, .26, .6, 1, -1);
+  }
 }
 const _m4b = new THREE.Matrix4();
 function propDestroy(o, from) {
@@ -3398,7 +3526,7 @@ addEventListener('keydown', e => {
   if (G.paused && e.code !== 'KeyP') return;
   if (e.code === 'KeyV') G.cockpit = !G.cockpit;
   if (e.code === 'KeyF') trySwitch();
-  if (/^Digit[1-8]$/.test(e.code)) switchByKey(+e.code.slice(5));
+  if (/^Digit[1-9]$/.test(e.code)) switchByKey(+e.code.slice(5));
   if (e.code === 'Tab') { toggleVehPanel(); e.preventDefault(); }
   if (e.code === 'KeyL') { S.searchlight = !S.searchlight; applyGfx(); refreshGui(); }
   if (e.code === 'KeyP') { if (G.paused) resumeGame(); else pauseGame(); }
@@ -3413,14 +3541,18 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouse.b0 = mouse.b2 = false; mouse.inside = false; });
-canvas.addEventListener('mousedown', e => {
+// botão de tiro: escuta no documento inteiro (um painel do HUD por baixo do cursor não "engole" o clique) e,
+// se o jogo estava pausado porque o navegador soltou o mouse, o mesmo clique despausa E já começa a atirar
+const UI_CLICK = '[data-k],[data-ai],button,input,select,textarea,a,label,.col,#vehPanel,#aiPanel,.screen:not(.hidden)';
+document.addEventListener('mousedown', e => {
+  if (e.target !== canvas && e.target.closest && e.target.closest(UI_CLICK)) return;
   PAD.active = false;
   if (G.state === 'play' && !G.guide) {
-    if (G.paused) { resumeGame(); return; }
+    if (G.paused) resumeGame();
     if (!document.pointerLockElement) lockPointer();
     if (e.button === 0) mouse.b0 = true; if (e.button === 2) mouse.b2 = true;
   }
-});
+}, true);
 addEventListener('mouseup', e => { if (e.button === 0) mouse.b0 = false; if (e.button === 2) mouse.b2 = false; });
 // zoom: Z alterna; nos veículos sem roda de altitude, a roda também dá zoom
 const ZOOMS = { heli: [1, 2.5], tank: [1, 3, 6], turret: [1, 2.5] };
@@ -3539,9 +3671,12 @@ const fire1 = () => mouse.b2 || keys.KeyE || PAD.lt; // E (não Ctrl: Ctrl+W fec
 const angDiff = (a, b) => { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
 document.addEventListener('pointerlockchange', () => {
   if (!document.pointerLockElement && G.state === 'play' && !G.paused && !cursorMode()) {
-    if (gfxOpen) { G.paused = true; $('pauseHint').style.display = 'block'; }
-    else pauseGame();
+    // o navegador soltou o mouse sem Esc (janela/painel perdeu o foco por um instante): não pausa, segue atirando;
+    // só pausa de verdade com Esc (tecla tratada no keydown) ou com o menu de gráficos aberto
+    if (gfxOpen) { G.paused = true; $('pauseHint').textContent = 'Editor aberto, jogo pausado. Clique na cena para voltar a jogar (G fecha o editor).'; $('pauseHint').style.display = 'block'; }
+    else { mouse.b0 = mouse.b2 = false; $('pauseHint').textContent = 'Mouse solto: clique na cena para voltar a mirar (já atira). Esc pausa.'; $('pauseHint').style.display = 'block'; } // mouse livre: Esc de novo pausa; clicar volta a mirar e já atira
   }
+  if (document.pointerLockElement) $('pauseHint').style.display = 'none';
 });
 
 // ============================================================ estado do jogo
@@ -3551,15 +3686,15 @@ function camDist(p) { return camera.position.distanceTo(p); }
 
 // ---------- troca rápida de veículo (fases 11+: de qualquer lugar; antes: só perto, como o F)
 const VKEY = { 1: 'heli', 2: 'turret', 3: 'tank', 4: 'hover', 5: 'jet', 6: 'drone', 7: 'saucer', 8: 'aadrone', 9: 'heavy' };
+// teclas 1, 2, 3… = veículos da missão NA ORDEM da missão (sempre, de qualquer lugar). Novas missões só acrescentam números.
+function vehSlots() { const m = G.mission; if (!m) return []; const L = (m.vehicles || []).map(k => vehicles.find(o => o.kind === k)).filter(Boolean); for (const v of vehicles) if (!L.includes(v)) L.push(v); return L; }
 function switchByKey(n) {
   const m = G.mission; if (!m || !player) return;
-  const v = vehicles.find(o => o.kind === VKEY[n]);
-  if (!v) { radio('Veículo ' + n + ' não está disponível nesta fase.'); return; }
+  const v = vehSlots()[n - 1];
+  if (!v) { radio('Não há veículo ' + n + ' nesta fase.'); return; }
   if (v === player) return;
   if (!v.alive) { radio(v.def.name + ' foi destruído.'); return; }
-  if (m.support === v.kind && !m.remote) { radio(v.def.name + ' está com a IA de apoio nesta fase.'); return; }
-  if (!m.remote) { const lim = (player.cls === 'turret' || v.cls === 'turret') ? 60 : 22; if (v.pos.distanceTo(player.pos) > lim) { radio('Longe demais: vá até o ' + v.def.name + ' (troca remota a partir da fase 11).'); return; } }
-  switchTo(v); radio('Assumindo ' + v.def.name + '.'); sfx('beep'); renderVehPanel();
+  switchTo(v); radio('Assumindo ' + v.def.name + ' (' + n + ').'); sfx('beep'); renderVehPanel();
 }
 const VEH_HELP = { aadrone: 'Mouse mira (bordas giram) · esq. canhão estilhaço · dir. mini-interceptores', hover: 'WASD desliza · mouse mira · esq. metralhadora · dir. foguetes', jet: 'W acelera · mouse aponta · Shift turbo · esq. plasma · dir. mísseis', drone: 'WASD voa · roda altura · esq. metralhadora · dir. mini-mísseis', saucer: 'WASD voa · esq. laser · dir. onda de choque (fere aliados!)', heli: 'Roda/PgUp·PgDn altura · WASD move · clique esq. canhão · dir. foguetes', turret: 'Mouse mira · clique esq. canhão 35 mm · segure dir. para travar SAM', tank: 'WASD anda · mouse mira · esq. metralhadora · dir. míssil · Q mira auto' };
 function vehPanelEl() {
@@ -3572,13 +3707,12 @@ function vehPanelEl() {
 }
 function renderVehPanel() {
   const el = vehPanelEl(), m = G.mission;
-  const show = G.state === 'play' && m && vehicles.length > 1 && (m.remote || G.vehPanel);
+  const show = G.state === 'play' && m && vehicles.length > 1;
   el.style.display = show ? 'flex' : 'none'; if (!show) return;
   const full = !!G.vehPanel;
-  el.innerHTML = [1, 2, 3, 4, 5, 6, 7, 8].map(n => {
-    const v = vehicles.find(o => o.kind === VKEY[n]); if (!v) return '';
-    const f = v.alive ? v.hp / v.maxHp : 0, me = v === player, ai = !me && m.support === v.kind && v.alive;
-    const st = !v.alive ? 'DESTRUÍDO' : me ? 'PILOTANDO' : ai ? 'IA de apoio' : 'estacionado';
+  el.innerHTML = vehSlots().map((v, i) => { const n = i + 1;
+    const f = v.alive ? v.hp / v.maxHp : 0, me = v === player, ai = !me && v.alive && supportOn(v);
+    const st = !v.alive ? 'DESTRUÍDO' : me ? 'PILOTANDO' : ai ? 'IA de apoio' : 'em espera';
     const col = f > .5 ? '#6f6' : f > .25 ? '#fc4' : '#f54';
     return `<div data-k="${n}" style="cursor:pointer;min-width:${full ? 170 : 92}px;max-width:${full ? 210 : 118}px;padding:6px 9px;background:${me ? '#0b3a2acc' : '#071418cc'};border:1px solid ${me ? '#6fe' : '#3a6a70'};border-radius:6px">
       <b style="color:#ffd66b">${n}</b> <b>${v.def.name}</b> <span style="float:right;color:${col}">${Math.ceil(f * 100)}%</span><div style="font-size:10px;opacity:.8">${st}</div>
@@ -3746,10 +3880,12 @@ addEventListener('input', e => {
 setTimeout(renderDiff, 0);
 // auxiliares seguram o tiro quando já passaram da meta (a não ser que a base esteja em perigo)
 function allyHold(e) { // nunca segura o tiro contra quem está atacando a base de perto, nem com a base abaixo de 75%
-  if (AIM.on || G.kills < 4 || baseIntegrity() < .75) return false;
-  if (e && Math.hypot(e.pos.x, e.pos.z) < 170) return false;
-  return (G.supKills || 0) / G.kills > DIFF.ally + .06;
+  if (AIM.on || G.kills < 4 || baseIntegrity() < .6) return false;
+  if (e && Math.hypot(e.pos.x, e.pos.z) < 70) return false; // só não segura contra quem já está dentro da base
+  return (G.supKills || 0) / G.kills > allyCap() + .04;
 }
+// apoio ajuda, não termina a missão: no máximo ~30% dos abates no padrão (60% do ajuste 'aliados')
+function allyCap() { return DIFF.ally * .6; }
 function aiShare() { const k = G.kills || 0; return k ? ((G.supKills || 0) + (G.botKills || 0)) / k : 0; }
 function aiHold() { return AIM.on && G.kills >= 3 && aiShare() > AIM.target + .03; }
 function setAiMode(on) {
@@ -3849,7 +3985,10 @@ function updatePlayer(dt) {
     collideBuildings(v.pos, 4.5, false, (b, n) => vehBuildingHit(v, b, n));
     // esteiras esmagam tudo: árvores viram lascas, props e cercas somem; pedras grandes seguram
     barrierBlock(v, 3.4, dt);
-    if (Math.abs(v.speed) > .8) envQuery(v.pos.x, v.pos.z, 3.4, o => { if (o.solid) return; destroyEnv(o, _d.copy(v.pos).addScaledVector(_b.set(Math.sin(v.yaw), 0, Math.cos(v.yaw)), -5), true); v.speed *= o.type === 'rock' ? .6 : .97; sfx(o.type === 'tree' ? 'tear' : 'hit', .5, v.pos); });
+    if (Math.abs(v.speed) > .8) envQuery(v.pos.x, v.pos.z, 3.4, o => { if (o.solid) return;
+      // caminhões e caixas amassam aos poucos na batida (dano pela velocidade e massa), em vez de sumirem de uma vez
+      if (o.prop && (o.type === 'truck' || o.type === 'crate')) { if (!o.alive) return; pushOut(v.pos, null, o, 2.6); hitEnv(o, (o.type === 'truck' ? 9 : 5) * Math.abs(v.speed) * Math.pow((v.def.mass || 9000) / 55000, .8) * (1 / 30), v.pos); v.speed *= .9; if (Math.random() < .2) sfx('hit', .5, v.pos); return; }
+      destroyEnv(o, _d.copy(v.pos).addScaledVector(_b.set(Math.sin(v.yaw), 0, Math.cos(v.yaw)), -5), true); v.speed *= o.type === 'rock' ? .6 : .97; sfx(o.type === 'tree' ? 'tear' : 'hit', .5, v.pos); });
     const r = Math.hypot(v.pos.x, v.pos.z); if (r > 1000) { v.pos.x *= 1000 / r; v.pos.z *= 1000 / r; }
     // ruínas: o tanque sobe no entulho e vai derrubando o que sobrou das paredes
     let rub = -1e9;
@@ -4035,10 +4174,21 @@ function exportTele() {
 }
 // veículos com IA: o apoio da missão e, a partir da fase 11, todos os que o jogador não estiver pilotando
 const AI_EFF = { turret: 1, tank: .6, heli: .55 }; // a torreta é a melhor defesa da base
+// apoio entra em ação só quando o jogador precisa: tanques com o jogador a 70% de vida, helicópteros a 50%.
+// Uma vez acionado, fica ativo até o fim da missão. Torres (fixas) defendem sempre.
+const SUP_AT = { tank: .7, heli: .5 };
+function supportOn(v) { const c = v.cls; return SUP_AT[c] === undefined || !!(G.supOn && G.supOn[c]); }
+function supportGate() {
+  if (!player || G.state !== 'play') return; G.supOn ||= {};
+  const f = player.hp / player.maxHp;
+  for (const c in SUP_AT) if (!G.supOn[c] && f <= SUP_AT[c] && vehicles.some(v => v !== player && v.alive && v.cls === c)) {
+    G.supOn[c] = true; radio(c === 'tank' ? 'Blindagem em ' + Math.round(f * 100) + '%: tanque de apoio entrando em combate!' : 'Blindagem em ' + Math.round(f * 100) + '%: helicóptero de apoio decolando!'); sfx('beep', .7); }
+}
 function aiVehicles() {
   const m = G.mission; if (!m) return [];
   // todo veículo que o jogador não está pilotando luta com IA (defende a base), em qualquer fase com mais de um veículo
-  return vehicles.filter(v => v !== player && v.alive && (m.remote || m.support === v.kind || AIM.on || (m.vehicles && m.vehicles.length > 1)));
+  supportGate();
+  return vehicles.filter(v => v !== player && v.alive && (m.remote || m.support === v.kind || AIM.on || (m.vehicles && m.vehicles.length > 1)) && supportOn(v));
 }
 function supportVehicle() { const l = aiVehicles(); return l.find(v => v.cls === 'turret') || l[0] || null; }
 // a linha de tiro passa por algum prédio da base? (não atira através das próprias construções)
@@ -4063,7 +4213,7 @@ function supportStep(v, dt) {
   // controle de participação: mira em 40% dos abates
   s.adj -= dt;
   if (s.adj <= 0) { s.adj = 3; const tot = G.kills; if (AIM.on) { if (tot >= 3) s.skill = clamp(s.skill + (AIM.target - aiShare()) * .8, .2, 2.2); }
-    else if (tot >= 3) { const share = (G.supKills || 0) / tot; s.skill = clamp(s.skill + (DIFF.ally - share) * 1.2, baseIntegrity() < .8 ? .8 : .25, .9 + DIFF.ally * 1.6); } }
+    else if (tot >= 3) { const share = (G.supKills || 0) / tot; s.skill = clamp(s.skill + (allyCap() - share) * 1.2, baseIntegrity() < .6 ? .8 : .2, .6 + DIFF.ally * 1.2); } }
   const sk = s.skill, skE = Math.min(1, sk);
   const gp = _g.copy(v.pos); gp.y += v.def.cam.pivot;
   const rAir = (340 + 200 * sk) * (.6 + .4 * eff), rGround = (190 + 110 * sk) * (.6 + .4 * eff);
@@ -4130,9 +4280,16 @@ function pickSeq() { // amostragem de Thompson simples: sucesso/tentativas com r
   let best = 'L', bv = -1; for (const k in HMEM.seq) { const [ok, n] = HMEM.seq[k]; const v = (ok + Math.random() * 1.5) / (n + 1); if (v > bv) { bv = v; best = k; } } return best;
 }
 function learnSeq(k, ok) { const r = HMEM.seq[k] ||= [1, 2]; r[1]++; if (ok) r[0]++; if (r[1] > 60) { r[0] *= .5; r[1] *= .5; } HMEM.dodges++; if (ok) HMEM.ok++; if (HMEM.dodges % 10 === 0) store.set('ch_heli_ai', HMEM); }
+// tanque e helicóptero de apoio cobrem lados OPOSTOS da base (e o lado oposto ao jogador, se ele estiver num deles)
+function coverAz(cls) {
+  if (player && player.alive && player.cls !== cls && (player.cls === 'tank' || player.cls === 'heli') && Math.hypot(player.pos.x, player.pos.z) > 40)
+    return Math.atan2(player.pos.x, player.pos.z) / DEG + 180;
+  const base = G.coverBase ?? (G.coverBase = pick(G.groundDirs || [0]));
+  return cls === 'heli' ? base + 180 : base;
+}
 function tankGuard(v, s, dt) {
   if (hunting(v) && !v.sup.tgt.def.air) { const e = v.sup.tgt, d = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z); if (d > 120) s.guard = V3(e.pos.x - (e.pos.x - v.pos.x) / d * 100, 0, e.pos.z - (e.pos.z - v.pos.z) / d * 100); }
-  if (!s.guard) { const az = (pick(G.groundDirs || [0]) + rand(-12, 12)) * DEG; s.guard = V3(Math.sin(az) * 118, 0, Math.cos(az) * 118); }
+  if ((s.gT = (s.gT || 0) - dt) <= 0 && !hunting(v)) { s.gT = 6; const az = (coverAz('tank') + rand(-12, 12)) * DEG; s.guard = V3(Math.sin(az) * 118, 0, Math.cos(az) * 118); }
   const dx = s.guard.x - v.pos.x, dz = s.guard.z - v.pos.z, d = Math.hypot(dx, dz);
   if (d > 3) {
     const want = Math.atan2(dx, dz); v.yaw = followAngle(v.yaw, want, 3, 1.5, 0, dt);
@@ -4148,6 +4305,7 @@ const _up = new THREE.Vector3(0, 1, 0);
 function hunting(v) { return (AIM.on ? AIM.target >= .7 : DIFF.ally >= .6 && G.kills >= 3 && (G.supKills || 0) / G.kills < DIFF.ally - .05) && v.sup && v.sup.tgt && v.sup.tgt.alive; }
 function heliEvade(v, s, dt) {
   const home = v.home || (v.home = v.pos.clone());
+  if ((s.hT = (s.hT || 0) - dt) <= 0 && !hunting(v)) { s.hT = 6; const az = coverAz('heli') * DEG; home.set(Math.sin(az) * 140, home.y, Math.cos(az) * 140); }
   if (hunting(v)) { const e = v.sup.tgt, d = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z); if (d > 140) { const k = Math.min(1, dt * .5); home.x += (e.pos.x - home.x) * k * (1 - 120 / d); home.z += (e.pos.z - home.z) * k * (1 - 120 / d); } }
   let gy = heliGround(v) + 30;
   if (s.blocked > .25 && s.blockDir) { // linha de tiro bloqueada pela base: sobe e contorna pelo lado
@@ -4472,7 +4630,7 @@ function nextTarget() {
   }
   return best;
 }
-// MARCAÇÃO AZUL: colchetes azuis nos veículos amigos e etiqueta com vida em cada estrutura da base
+// MARCAÇÃO: colchetes VERDES nos veículos de apoio (apagados quando em espera) e etiqueta AZUL com vida em cada estrutura da base
 const MARKS = []; const _mk = new THREE.Vector3();
 function markEl(i) {
   let el = MARKS[i]; if (el) return el;
@@ -4484,7 +4642,7 @@ function markEl(i) {
 }
 function updateMarks() {
   let n = 0;
-  const show = (pos, rad, label, f, isVeh) => {
+  const show = (pos, rad, label, f, isVeh, wait) => {
     _mk.copy(pos).project(camera); if (_mk.z > 1 || Math.abs(_mk.x) > 1.05 || Math.abs(_mk.y) > 1.05) return;
     const d = camera.position.distanceTo(pos); if (d < 6) return;
     const x = (_mk.x * .5 + .5) * innerWidth, y = (.5 - _mk.y * .5) * innerHeight;
@@ -4492,11 +4650,15 @@ function updateMarks() {
     const el = markEl(n++), box = el.firstChild;
     el.style.display = ''; el.style.transform = 'translate(' + (x - 40) + 'px,' + (y - px / 2) + 'px)'; el.style.width = '80px';
     box.style.width = px + 'px'; box.style.height = px + 'px'; box.style.display = isVeh ? '' : 'none';
-    el.children[1].textContent = label + ' · ' + Math.ceil(f * 100) + '%';
-    const bar = el.children[2].firstChild; bar.style.width = (f * 100) + '%'; bar.style.background = f > .5 ? '#4aa3ff' : f > .25 ? '#ffc14a' : '#ff5a4a';
+    // veículos de apoio = VERDE; construções = AZUL
+    const col = isVeh ? '#4cff8a' : '#4aa3ff';
+    box.style.borderColor = col; box.style.boxShadow = '0 0 6px ' + (isVeh ? '#1fd86a99' : '#2a7fff99');
+    el.style.color = isVeh ? '#d4ffe2' : '#cfe6ff'; el.style.opacity = wait ? .55 : 1;
+    el.children[1].textContent = label + (wait ? ' · em espera' : ' · ' + Math.ceil(f * 100) + '%');
+    const bar = el.children[2].firstChild; bar.style.width = (f * 100) + '%'; bar.style.background = f > .5 ? col : f > .25 ? '#ffc14a' : '#ff5a4a';
   };
   if (G.state === 'play' && S.allyMarks !== false) {
-    for (const v of vehicles) if (v !== player && v.alive) show(_mk.copy(v.pos).setY(v.pos.y + v.def.cam.pivot * .6), (v.radius || 4) * 1.6, v.def.name, v.hp / v.maxHp, true);
+    for (const v of vehicles) if (v !== player && v.alive) show(_mk.copy(v.pos).setY(v.pos.y + v.def.cam.pivot * .6), (v.radius || 4) * 1.6, v.def.name, v.hp / v.maxHp, true, !supportOn(v));
     for (const b of buildings) if (!b.civil && b.alive) { const top = bY(b) + b.height * (b.mesh ? b.mesh.scale.y : 1) + 2; show(_mk.set(b.pos.x, top, b.pos.z), b.radius, b.name, Math.max(0, b.hp) / b.maxHp, false); }
   }
   for (let i = n; i < MARKS.length; i++) MARKS[i].style.display = 'none';
@@ -4889,7 +5051,7 @@ function startMission(m, arcadeVeh) {
   setupRing();
   lockPointer();
   showGuide(player.kind);
-  resetResources(); hideBanner(); clearRepairs(); G.techs = 1; // começa com 1 técnico
+  resetResources(); hideBanner(); clearRepairs(); G.techs = 1; G.supOn = {}; G.coverBase = undefined; G.waveRot = 0; G.wavePincer = false; G.waveGround = undefined; // começa com 1 técnico
   loadInfantry().then(() => { for (const u of INF.units) world.remove(u.m); INF.units.length = 0; if (G.state === 'play') spawnInfantry(3); });
   preloadMission();
 }
@@ -4998,9 +5160,13 @@ function clearEntities() {
   if (ringMesh) { scene.remove(ringMesh); ringMesh = null; }
 }
 function spawnWave(w) {
+  // cada onda vem de um ângulo diferente (às vezes em pinça, por dois lados) e, nas missões, com ~35% mais inimigos
+  G.waveRot = rand(-85, 85); G.wavePincer = Math.random() < .35; G.waveGround = pick(G.groundDirs || [region.spawnAz]);
+  const mul = G.mission && !G.mission.arcade ? 1.35 : 1, cnt = n => Math.max(n ? 1 : 0, Math.round(n * mul));
   for (const [k, n] of Object.entries(w.spawn)) {
-    if (k === 'drone') for (let i = 0; i < n.n; i++) spawnEnemy('drone', n);
-    else for (let i = 0; i < n; i++) spawnEnemy(k);
+    if (k === 'drone') for (let i = 0; i < cnt(n.n); i++) spawnEnemy('drone', n);
+    else if (k === 'dropship' || k === 'boss') for (let i = 0; i < n; i++) spawnEnemy(k);
+    else for (let i = 0; i < cnt(n); i++) spawnEnemy(k);
   }
   if (w.msg) { radio(w.msg); sfx('alarm', 1); }
   if (w.sky && S.missionLighting) skyTransition(w.sky, w.skySec || 8);
@@ -5110,7 +5276,22 @@ function updateMission(dt) {
   if (G.winT > 0) { G.winT -= dt; if (G.winT <= 0) endMission(true); }
   if (ringMesh) { ringMesh.userData.t.rotation.y += dt * 1.4; }
 }
+// contagem do exército (nossos x deles) — base para o equilíbrio
+function armyCount() {
+  const ours = vehicles.filter(v => v.alive), act = ours.filter(v => v === player || supportOn(v));
+  let ar = 0, chao = 0; for (const e of enemies) if (e.alive && !e.dying && e.hostile) { if (e.def.air) ar++; else chao++; }
+  return { total: ours.length, ativos: act.length, espera: ours.length - act.length, ini: ar + chao, ar, chao };
+}
+function logBalance(win) {
+  const m = G.mission; if (!m || G.bot) return;
+  const k = G.kills || 0, sup = G.supKills || 0;
+  const row = { missao: m.id, venceu: !!win, segundos: Math.round(G.time), abates: k, voce: k - sup - (G.botKills || 0), apoio: sup,
+    apoioPct: k ? Math.round(sup / k * 100) : 0, base: Math.round(baseIntegrity() * 100), vida: player ? Math.round(player.hp / player.maxHp * 100) : 0,
+    perdas: vehicles.filter(v => !v.alive).length, apoioAcionado: Object.keys(G.supOn || {}).join(',') || '-', dificuldade: diffName() };
+  const H = store.get('ch_balance') || []; H.push(row); store.set('ch_balance', H.slice(-100)); console.log('[equilíbrio]', row);
+}
 function endMission(win) {
+  logBalance(win);
   G.lastWin = !!win; updateSkillProfile(); commanderLearn(!win);
   G.state = 'result'; G.bannerFail = false;
   document.exitPointerLock && document.exitPointerLock();
@@ -5357,7 +5538,7 @@ function applyGfx() {
   grade.uniforms.contrast.value = S.contrast; grade.uniforms.bright.value = S.brightness; grade.uniforms.levels.value = S.posterize;
   grade.uniforms.dither.value = S.dither; grade.uniforms.vignette.value = S.vignette; grade.uniforms.scan.value = S.scanlines;
   canvas.style.imageRendering = S.pixelated ? 'pixelated' : 'auto';
-  COLOR_LIGHTS.forEach((l, i) => { const dead = l.userData.dead; l.color.set(S['cl' + (i + 1)]); l.intensity = S.colorLights && !dead ? Math.max(150, S.colorLightInt) * 14 : 0; /* nunca apagada por preset sem valor */ l.castShadow = S.colorLights && S.colorShadows; });
+  COLOR_LIGHTS.forEach((l, i) => { const dead = l.userData.dead; l.color.set(S['cl' + (i + 1)]); l.intensity = S.colorLights && !dead ? Math.max(150, S.colorLightInt) * 14 : 0; l.userData.base = l.intensity; /* nunca apagada por preset sem valor */ l.castShadow = S.colorLights && S.colorShadows; });
   for (const L of LAMPS) { L.intensity = L.userData.dead ? 0 : S.lampInt; L.castShadow = S.lampShadows; }
   applyVehLights();
   M.blob.opacity = S.contactShadows;
@@ -5611,7 +5792,7 @@ $('btnRetry').onclick = () => G.mission.arcade ? startMission(ARCADE, G.arcadeVe
 $('btnNext').onclick = () => { const L = campList(G.mission), i = L.indexOf(G.mission); renderCampaign(); openBrief(L[i + 1]); G.state = 'menu'; };
 $('btnResMenu').onclick = () => toMenu();
 function toMenu() {
-  clearEntities(); buildWorld(REGIONS[0]); G.state = 'menu'; G.paused = false; G.guide = false; $('guide').style.display = 'none';
+  clearEntities(); buildWorld(REGIONS[0]); G.state = 'menu'; MAI.strat = null; G.paused = false; G.guide = false; $('guide').style.display = 'none';
   G.zoom = 1; camera.fov = 70; resize();
   $('hud').classList.add('hidden'); hideBanner();
   document.exitPointerLock && document.exitPointerLock();
@@ -5889,9 +6070,14 @@ function frame() {
     menuFire -= dt;
     if (menuFire <= 0) { menuFire = rand(1.2, 3); const a = rand(0, TAU), r = rand(40, 160); const x = Math.cos(a) * r, z = Math.sin(a) * r; explode(V3(x, heightAt(x, z) + rand(0, 30), z), rand(.8, 2), { debris: true }); }
     for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt);
-    if (G.state === 'menu' && enemies.filter(e => e.kind === 'fighter').length < 3 && buildings.length) { const f = spawnEnemy('fighter'); f.pos.multiplyScalar(.5); }
+    if (G.state === 'menu') menuAi(dt);
+    if (G.state === 'menu' && enemies.filter(e => e.kind === 'fighter' && e.alive).length < 4 && buildings.length) { const f = spawnEnemy('fighter');
+      // nasce ATRÁS da câmera e passa por ela rumo à base: o jogador vê a traseira (motores com estrela) e o mergulho de metralhadora
+      if (Math.random() < .7) { _a.set(camera.position.x, 0, camera.position.z).normalize(); const sd = rand(-80, 80);
+        f.pos.set(_a.x * rand(300, 380) - _a.z * sd, region.baseH + rand(70, 110), _a.z * rand(300, 380) + _a.x * sd); f.vel.set(-_a.x, -.25, -_a.z).multiplyScalar(80);
+        f.state = 'attack'; f.target = menuAiPick(); } else f.pos.multiplyScalar(.5); }
   }
-  if (running || G.state !== 'play') { updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); for (const a of animators) a(dt); }
+  if (running || G.state !== 'play') { updateBasePower(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); for (const a of animators) a(dt); }
   // sombra segue a câmera/jogador
   const center = (G.state === 'play' && player) ? player.pos : _a.set(0, region.baseH, 0);
   const tx = S.shadowRange * 2 / (+S.shadowRes || 2048);
@@ -5922,4 +6108,4 @@ frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); } }
 upgradeTextures();
 if (/[?&]bot=1/.test(location.search)) G.bot = true;
-window.__CH = { JOBS, buyTech, fire, projectiles2: () => projectiles,  ECMD, EMEM, DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
+window.__CH = { FIRE, JOBS, buyTech, fire, projectiles2: () => projectiles,  ECMD, EMEM, DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
