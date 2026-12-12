@@ -1191,7 +1191,7 @@ function heightAt(x, z) {
   const m = fbm(x * .0011 + 31.7, z * .0011 - 12.3, 4);
   h += Math.pow(Math.max(0, m - .35), 2) * R.mount * 4;
   h += smooth(820, 1150, d) * 260;
-  return lerp(R.baseH, h, smooth(115, 300, d));
+  return lerp(R.baseH, h, smooth(116, 215, d)); // relevo começa logo depois das barricadas
 }
 function normalAt(x, z, out = V3()) {
   return out.set(heightAt(x - 1.5, z) - heightAt(x + 1.5, z), 3, heightAt(x, z - 1.5) - heightAt(x, z + 1.5)).normalize();
@@ -1341,7 +1341,7 @@ function scatter(R) {
 
 // ============================================================ base
 // resistência do material: >1 aguenta mais (concreto armado), <1 cede fácil (madeira/tijolo)
-const RES = { 'Centro de comando': 3, 'Hangar': 1.6, 'Gerador': 1.4, 'Radar': 1.1, 'Combustível': .7, 'Casa': .3 };
+const RES = { 'Centro de comando': 3, 'Hangar': 1.6, 'Gerador': 1.4, 'Radar': 1.1, 'Combustível': .7, 'Munição': 1.2, 'Mineração': 1.4, 'Casa': .3 };
 const bY = b => b.baseY ?? region.baseH;
 function addBuilding(name, x, z, hp, radius, height, build, opt = {}) {
   const g = build(); const y = opt.y ?? region.baseH;
@@ -1376,6 +1376,16 @@ function buildVillage(R) {
 function buildBase(R) {
   const y = R.baseH;
   const ground = mesh(new THREE.CircleGeometry(98, 48), M.base, 0, y + .06, 0); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+  { // degradê: o concreto vai sumindo em direção à terra até as barricadas (borda irregular, sem círculo perfeito)
+    const c = document.createElement('canvas'); c.width = c.height = 512; const g2 = c.getContext('2d'), im = g2.createImageData(512, 512);
+    for (let yy = 0; yy < 512; yy++) for (let xx = 0; xx < 512; xx++) { const dx = xx / 256 - 1, dy = yy / 256 - 1, r = Math.hypot(dx, dy) * 118, an = Math.atan2(dy, dx);
+      const n = Math.sin(an * 7) * 2.2 + Math.sin(an * 17 + 1.3) * 1.2 + Math.sin(an * 31 + 4) * .7 + (Math.random() - .5) * 2.5;
+      const a = 1 - smooth(96, 116, r + n); const q = (yy * 512 + xx) * 4; im.data[q] = im.data[q + 1] = im.data[q + 2] = 255 * clamp(a, 0, 1); im.data[q + 3] = 255; }
+    g2.putImageData(im, 0, 0); const am = new THREE.CanvasTexture(c);
+    const fm = M.base.clone(); fm.transparent = true; fm.alphaMap = am; fm.depthWrite = false; fm.userData.shared = true;
+    const fade = mesh(new THREE.RingGeometry(94, 118, 96, 1), fm, 0, y + .05, 0); fade.rotation.x = -Math.PI / 2; fade.receiveShadow = true; fade.renderOrder = -1;
+    // RingGeometry: UV planar de -1..1 sobre o raio externo -> alfa radial bate com a textura
+    world.add(fade); }
   TEX.concrete.repeat.set(1, 1);
   world.add(ground);
   // heliponto e pátio do tanque
@@ -1436,6 +1446,29 @@ function buildBase(R) {
     g.add(mesh(new THREE.TorusGeometry(5.25, .3, 6, 32), M.red, 0, 6, 0).rotateX(Math.PI / 2));
     return g;
   });
+  // depósito de munição: bunker semienterrado com portão blindado e caixas — sem ele não há rearme
+  // centro de mineração: sonda com broca giratória, esteira e pilha de minério — produz minério sem parar
+  addBuilding('Mineração', 30, -78, 480, 9, 16, () => {
+    const g = new THREE.Group();
+    g.add(rbox(10, 1.2, 10, .3, M.dark, 0, .6, 0));
+    for (const [x, z] of [[-3.5, -3.5], [3.5, -3.5], [-3.5, 3.5], [3.5, 3.5]]) { const l = box(.5, 15, .5, M.metal, x * .55, 8, z * .55); l.rotation.set(z * .03, 0, -x * .03); g.add(l); } // torre treliçada
+    for (let k = 0; k < 5; k++) g.add(box(4.2 - k * .3, .18, 4.2 - k * .3, M.metal, 0, 3 + k * 3, 0));
+    const head = new THREE.Group(); head.position.set(0, 2.2, 0); g.add(head); // broca
+    head.add(cyl(.9, .2, 2.6, 10, M.dark, 0, -.4, 0)); for (let k = 0; k < 4; k++) { const f = box(.15, 2.2, .6, M.rust || M.metal, 0, -.3, 0); f.rotation.y = k * Math.PI / 2; f.position.x = Math.cos(k * Math.PI / 2) * .5; f.position.z = Math.sin(k * Math.PI / 2) * .5; head.add(f); }
+    head.add(cyl(.5, .5, 12, 8, M.metal, 0, 7, 0));
+    g.add(box(2.4, .5, 9, M.dark, 6.5, 2.6, 0)); const cv = box(2, .12, 9, M.glowO || M.dark, 6.5, 2.9, 0); g.add(cv); // esteira
+    const pile = mesh(new THREE.ConeGeometry(3, 2.4, 9), new THREE.MeshStandardMaterial({ color: '#4d6b8a', roughness: .5, metalness: .6, emissive: '#1b3f66', emissiveIntensity: .6 }), 7, 1.2, 5.5); g.add(pile);
+    g.add(box(10.2, .1, .1, M.glowG, 0, 1.25, 5.05), box(.1, .1, 10.2, M.glowG, -5.05, 1.25, 0));
+    g.userData.drill = head; return g;
+  });
+  addBuilding('Munição', -48, -36, 420, 8, 6, () => {
+    const g = new THREE.Group();
+    g.add(rbox(13, 4.6, 9, .8, M.concrete, 0, 2.3, 0), rbox(13.6, .7, 9.6, .3, M.dark, 0, 4.8, 0));
+    g.add(box(5, 3.4, .3, M.metal, 0, 1.7, 4.55), box(5.2, .25, .35, M.glowO || M.dark, 0, 3.55, 4.6));
+    for (let i = 0; i < 6; i++) g.add(rbox(1.3, 1.0, 1.0, .1, M.camo, -5.5 + (i % 3) * 1.4, .5 + Math.floor(i / 3) * 1.02, 5.6));
+    g.add(cyl(.5, .5, 1.3, 12, M.red || M.dark, 5.3, .65, 5.6), cyl(.5, .5, 1.3, 12, M.red || M.dark, 4.1, .65, 5.8));
+    return g;
+  });
   // gerador: torre de resfriamento hiperboloide
   addBuilding('Gerador', 18, 64, 520, 9, 8, () => {
     const g = new THREE.Group();
@@ -1446,32 +1479,8 @@ function buildBase(R) {
   });
   // postes de luz e barreiras
   LAMPS.length = 0; LAMP_HEADS.length = 0;
-  for (let i = 0; i < 10; i++) {
-    const a = i / 10 * TAU + .3, r = 92;
-    const g = new THREE.Group(); g.add(cyl(.2, .3, 9, 6, M.dark, 0, 4.5, 0), cyl(.9, .5, .5, 12, M.dark, 0, 9.3, 0), mesh(new THREE.SphereGeometry(.32, 14, 10), M.lamp, 0, 8.95, 0), halo(new THREE.Color(.42, .33, .22), 9, 0, 8.6, 0)); // halo pequeno: a estrela direcional cuida do brilho forte
-    g.position.set(Math.cos(a) * r, y, Math.sin(a) * r); shadowAll(g, false, false); world.add(g); // haste sem sombra: a luz fica em cima dela e projetava um hexágono no chão
-    const lampProp = addProp('lamp', g.position.x, g.position.z, .8, 9, 30, [g], { glow: g.children.slice(2) });
-    LAMP_HEADS.push({ g, a, prop: lampProp });
-    { // feixe cônico visível do poste até o chão, levemente voltado para dentro da base
-      const bm = mkBeam(9.6, .45, 5.2); bm.material = LAMP_BEAM_MAT; bm.position.set(0, 8.75, 0); g.add(bm); g.updateMatrixWorld(true);
-      bm.lookAt(g.position.x - Math.cos(a) * 3.5, g.position.y, g.position.z - Math.sin(a) * 3.5);
-      if (lampProp.glow) lampProp.glow.push(bm); }
-    if (i % 2 === 0) { // holofote real voltado para dentro da base
-      const L = new THREE.SpotLight(0xffd9a0, S.lampInt, 70, .75, .85, 1.4); L.position.set(0, 8.7, 0);
-      L.shadow.mapSize.set(512, 512); L.shadow.bias = -0.002; L.castShadow = S.lampShadows;
-      const tg = new THREE.Object3D(); tg.position.set(-Math.cos(a) * 18, 0, -Math.sin(a) * 18); g.add(L, tg); L.target = tg; LAMPS.push(L); lampProp.light = L;
-    }
-  }
-  const NB = 150, bg = new THREE.BoxGeometry(3.2, 1.3, .9), ib = new THREE.InstancedMesh(bg, M.concrete, NB);
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = V3(1, 1, 1);
-  let k = 0;
-  for (let i = 0; i < NB; i++) {
-    const a = i / NB * TAU; if (Math.abs(((a + .4) % TAU) - 0) < .1) continue;
-    e.set(0, -a + Math.PI / 2, 0); q.setFromEuler(e);
-    m4.compose(_a.set(Math.cos(a) * 112, y + .5, Math.sin(a) * 112), q, one); ib.setMatrixAt(k, m4);
-    addProp('barrier', Math.cos(a) * 112, Math.sin(a) * 112, 1.7, 1.3, 25, null, { parts: [[ib, k]], hex: '#b5b2a8' }); k++;
-  }
-  ib.count = k; ib.castShadow = ib.receiveShadow = true; world.add(ib);
+  // (postes brancos do perímetro removidos a pedido: a base é iluminada pelas luzes coloridas)
+  buildBarricades(y);
   // caixas e caminhões
   for (let i = 0; i < 14; i++) { const c = shadowAll(rbox(2.4, 2.4, 2.4, .35, M.camo, rand(-40, 40), y + 1.2, rand(70, 88))); world.add(c); addProp('crate', c.position.x, c.position.z, 1.4, 2.4, 15, [c], { hex: '#6b6a45' }); }
   for (let i = 0; i < 3; i++) {
@@ -1492,6 +1501,29 @@ function updateHalos() {
     if (COLOR_HALOS[i][2]) { COLOR_HALOS[i][2].material.color.copy(c); COLOR_HALOS[i][2].visible = S.colorLights && !dead; }
   });
 }
+// coração da base: cada prédio tem função vital (base para o futuro MOBA com 2 bases e lanes)
+// Combustível -> reabastece veículos (sem ele, ficam a seco); Munição -> rearme; Hangar/Centro -> reparo
+// recursos da base (como num RTS): minério e energia -> fortalecer/comprar tecnologias (futuro);
+// munição e energia -> vitais para as máquinas; combustível -> veículos. Cada prédio produz enquanto estiver de pé.
+const RES_CAP = { minerio: 2000, energia: 500, municao: 500, combustivel: 500 };
+const RES_NAME = { minerio: '⛏ Minério', energia: '⚡ Energia', municao: '🎯 Munição', combustivel: '⛽ Combustível' };
+function resetResources() { G.res = { minerio: 0, energia: 150, municao: 250, combustivel: 250 }; }
+function updateResources(dt) {
+  if (!G.res) resetResources();
+  const r = G.res, en = baseSupply('Gerador'), mine = baseSupply('Mineração'), am = baseSupply('Munição'), fu = baseSupply('Combustível');
+  r.energia = Math.min(RES_CAP.energia, r.energia + 4 * en * dt);
+  const pw = r.energia > 1 ? 1 : .25; // sem energia, as fábricas quase param
+  r.minerio = Math.min(RES_CAP.minerio, r.minerio + 3 * mine * pw * dt); r.energia = Math.max(0, r.energia - .8 * mine * dt);
+  r.municao = Math.min(RES_CAP.municao, r.municao + 2.5 * am * pw * dt); r.energia = Math.max(0, r.energia - .6 * am * dt);
+  r.combustivel = Math.min(RES_CAP.combustivel, r.combustivel + 2 * fu * dt);
+  const mb = buildings.find(b => b.name === 'Mineração'); if (mb && mb.alive && mb.mesh.userData.drill) { const d = mb.mesh.userData.drill; d.rotation.y += dt * 4 * pw; d.position.y = 2.2 + Math.sin(G.time * 1.3) * .35; }
+  if ((G.resT = (G.resT || 0) - dt) <= 0) { G.resT = .5; drawResources(); }
+}
+function drawResources() {
+  let el = $('resBar'); if (!el) { el = document.createElement('div'); el.id = 'resBar'; el.style.cssText = 'margin-top:6px;font-size:12px;line-height:1.5;opacity:.92'; const o = $('obj'); if (!o) return; o.appendChild(el); }
+  el.innerHTML = Object.keys(RES_NAME).map(k => { const v = G.res[k], low = k !== 'minerio' && v < 30; return `<span style="color:${low ? '#ff7a6a' : '#cfe'};margin-right:9px">${RES_NAME[k]} ${Math.floor(v)}</span>`; }).join('');
+}
+function baseSupply(name) { let a = 0, n = 0; for (const b of buildings) if (b.name === name) { n++; if (b.alive) a += Math.max(0, b.hp) / b.maxHp; } return n ? a / n : 1; }
 function baseIntegrity() {
   let h = 0, m = 0; for (const b of buildings) { if (b.civil) continue; h += Math.max(0, b.hp); m += b.maxHp; }
   return m ? h / m : 1;
@@ -1747,11 +1779,25 @@ const ENEMY = {
   drone: { name: 'Drone explosivo', mass: 400, hp: 22, atk: 130,  radius: 2.4, size: .9, score: 60, air: true },
   power: { name: 'Bônus', mass: 50, hp: 1, radius: 3, size: .5, score: 0, air: true }
 };
+// asa aerodinâmica: planta enflechada e afilada (bordo de ataque/fuga entre raiz e ponta), espessura com bordas arredondadas (bevel)
+// le/te = [[x_raiz, z], [x_ponta, z]] no plano da asa; s = lado (+1/-1)
+function wingGeo(s, le, te, th) {
+  const sh = new THREE.Shape();
+  sh.moveTo(s * le[0][0], le[0][1]); sh.quadraticCurveTo(s * (le[0][0] + le[1][0]) * .5, (le[0][1] + le[1][1]) * .5 + .25, s * le[1][0], le[1][1]);
+  sh.quadraticCurveTo(s * (le[1][0] + .25), (le[1][1] + te[1][1]) * .5, s * te[1][0], te[1][1]); // ponta arredondada
+  sh.lineTo(s * te[0][0], te[0][1]); sh.closePath();
+  const ge = new THREE.ExtrudeGeometry(sh, { depth: th, bevelEnabled: true, bevelThickness: th * .9, bevelSize: Math.min(.12, th * 1.4), bevelSegments: 3, curveSegments: 8 });
+  ge.translate(0, 0, -th / 2); ge.rotateX(Math.PI / 2); // forma XY -> plano XZ (y do desenho vira z da nave)
+  ge.computeVertexNormals(); return ge;
+}
 function mkFighter() {
   const g = new THREE.Group();
   const b = mesh(new THREE.OctahedronGeometry(1.6, 0), M.hull); b.scale.set(1, .55, 3.2); g.add(b);
   for (const s of [-1, 1]) {
-    const w = box(6.5, .25, 2.4, M.hull2, s * 3.5, 0, -1.3); w.rotation.y = s * .55; w.rotation.z = s * -.16; g.add(w);
+    const w = mesh(wingGeo(s, [[.9, 1.6], [6.3, -2.5]], [[.9, -2.9], [6.3, -3.7]], .1), M.hull2); w.rotation.z = s * -.07; g.add(w); // asa enflechada e afilada
+    const wl = mesh(wingGeo(1, [[0, .5], [1.1, -.2]], [[0, -.6], [1.1, -.55]], .05), M.hull2, s * 6.3, -.2, -3.1); wl.rotation.z = s * Math.PI / 2 - s * .25; g.add(wl); // winglet
+    const fin = mesh(wingGeo(1, [[0, -1.6], [1.5, -3.6]], [[0, -4.1], [1.5, -4.5]], .05), M.hull2, s * .7, .25, 0); fin.rotation.z = s * Math.PI / 2 - s * .45; g.add(fin); // deriva inclinada
+    const cn = mesh(wingGeo(s, [[.5, 3.2], [1.9, 2.2]], [[.5, 2.2], [1.9, 1.9]], .05), M.hull2, 0, .05, 0); g.add(cn); // canard
     const tip = cyl(.12, .12, 1.6, 8, M.dark, s * 6.1, -.5, -3.1); tip.rotation.x = Math.PI / 2; g.add(tip);
     g.add(starSprite('#ff5ad8', 5, s * 6.1, -.5, -3.9)); // luz de navegação na ponta da asa
   }
@@ -2904,6 +2950,8 @@ function buildingStage(b, from) {
 function collapseBuilding(b, from) {
   sfx('collapse', 1.2, b.pos);
   b.alive = false; b.hp = 0; b.fire = 60;
+  if (b.name === 'Combustível' && G.state === 'play') { const k = baseSupply('Combustível'); radio(k > 0 ? 'Tanque de combustível destruído! Reabastecimento mais lento.' : 'TODO O COMBUSTÍVEL DA BASE FOI DESTRUÍDO! Os veículos não reabastecem mais.'); sfx('alarm', 1); }
+  if (b.name === 'Munição' && G.state === 'play') { radio('DEPÓSITO DE MUNIÇÃO DESTRUÍDO! Sem rearme na base.'); sfx('alarm', 1); }
   explode(b.pos, b.name === 'Combustível' ? 4.5 : 3.2, { debris: true });
   const H = b.height;
   // a casca externa se desmancha em dezenas de folhas
@@ -3022,6 +3070,87 @@ function propDestroy(o, from) {
   for (let i = 0; i < 6 * S.particles; i++) SMOKE.spawn(at.x, at.y, at.z, rand(-2, 2), rand(1, 3), rand(-2, 2), rand(.8, 1.6), 1, 4, .4, .38, .35, .5, .48, .45, .5, 1, -1);
 }
 const _qd = new THREE.Quaternion();
+// barricadas pós-apocalípticas com toques futuristas: cada trecho do perímetro é de um estilo
+const BAR_M = {};
+function barMats() {
+  if (BAR_M.rust) return BAR_M;
+  BAR_M.rust = new THREE.MeshStandardMaterial({ color: '#7a4424', roughness: .85, metalness: .55 });
+  BAR_M.rust2 = new THREE.MeshStandardMaterial({ color: '#5b5048', roughness: .7, metalness: .7 });
+  BAR_M.tire = new THREE.MeshStandardMaterial({ color: '#161514', roughness: .95 });
+  BAR_M.sand = new THREE.MeshStandardMaterial({ color: '#8c7b56', roughness: 1 });
+  BAR_M.paint = new THREE.MeshStandardMaterial({ color: '#c9a227', roughness: .7, metalness: .3 });
+  BAR_M.cyan = new THREE.MeshStandardMaterial({ color: '#0d2a33', emissive: '#38e0ff', emissiveIntensity: 2.2 });
+  for (const m of Object.values(BAR_M)) m.userData.shared = true;
+  return BAR_M;
+}
+function barricadePiece(style, B) {
+  const g = new THREE.Group();
+  if (style === 0) { // barreira de concreto tipo "jersey", pichada com faixa amarela
+    const sh = new THREE.Shape(); sh.moveTo(-.45, 0); sh.lineTo(.45, 0); sh.lineTo(.2, .35); sh.lineTo(.13, 1.15); sh.lineTo(-.13, 1.15); sh.lineTo(-.2, .35); sh.closePath();
+    const ge = new THREE.ExtrudeGeometry(sh, { depth: 3.4, bevelEnabled: false }); ge.translate(0, 0, -1.7);
+    const m = mesh(ge, M.concrete); m.rotation.y = Math.PI / 2; g.add(m); g.add(box(3.0, .16, .02, B.paint, 0, .75, .2));
+  } else if (style === 1) { // pilha de pneus
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3 - (i ? 1 : 0); j++) { const tr = mesh(new THREE.TorusGeometry(.45, .2, 8, 14), B.tire, -1 + j * .95 + i * .45, .2 + i * .38, rand(-.15, .15)); tr.rotation.x = Math.PI / 2; g.add(tr); }
+  } else if (style === 2) { // muro de sacos de areia
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 5 - i; j++) { const s = rbox(.7, .3, .45, .12, B.sand, -1.4 + j * .7 + i * .35, .15 + i * .29, rand(-.05, .05)); s.rotation.y = rand(-.15, .15); g.add(s); }
+  } else if (style === 3) { // chapas de sucata enferrujada soldadas em estacas
+    for (let i = 0; i < 3; i++) { const pl = box(1.25, rand(1.5, 2.3), .07, i % 2 ? B.rust : B.rust2, -1.15 + i * 1.15, 1, 0); pl.rotation.z = rand(-.12, .12); pl.rotation.y = rand(-.1, .1); g.add(pl); }
+    for (const x of [-1.7, 0, 1.7]) g.add(cyl(.07, .07, 2.5, 6, M.dark, x, 1.2, -.12));
+  } else if (style === 4) { // ouriço tcheco (vigas cruzadas) + tambores de óleo
+    const hh = new THREE.Group(); for (let i = 0; i < 3; i++) { const b = box(.16, 2.2, .16, B.rust2, 0, 0, 0); b.rotation.set(i === 0 ? .95 : 0, i === 1 ? .0 : 0, i === 1 ? .95 : i === 2 ? -.95 : 0); if (i === 2) b.rotation.x = -.95; hh.add(b); }
+    hh.position.set(-.8, .8, 0); g.add(hh);
+    for (const [x, z] of [[.6, .2], [1.3, -.25]]) { g.add(cyl(.32, .32, .95, 12, Math.random() < .5 ? B.rust : B.paint, x, .48, z)); g.add(cyl(.33, .33, .06, 12, M.dark, x, .7, z)); }
+  } else if (style === 5) { // carcaça de carro virada como muro
+    g.add(rbox(3.4, 1.0, 1.6, .25, B.rust, 0, .55, 0)); g.add(rbox(1.8, .7, 1.4, .2, B.rust2, -.2, 1.35, 0));
+    for (const x of [-1.15, 1.15]) for (const z of [-.8, .8]) { const w = cyl(.38, .38, .25, 10, B.tire, x, .3, z); w.rotation.x = Math.PI / 2; g.add(w); }
+    g.rotation.z = .05;
+  } else { // painel de blindagem futurista com faixa de energia
+    g.add(rbox(3.2, 1.7, .35, .06, M.metal || B.rust2, 0, .85, 0)); g.add(box(2.6, .08, .05, B.cyan, 0, 1.45, .19)); g.add(box(.08, 1.2, .05, B.cyan, -1.45, .85, .19));
+    for (const x of [-1.5, 1.5]) g.add(box(.25, 2.0, .5, M.dark, x, 1.0, 0));
+  }
+  return g;
+}
+// junta as partes de uma peça por material (1 malha por material): muitas peças sem explodir as chamadas de desenho
+function mergeGeometries(list) { // geometrias não indexadas com position/normal/uv
+  const out = new THREE.BufferGeometry();
+  for (const [k, n] of [['position', 3], ['normal', 3], ['uv', 2]]) {
+    let len = 0; for (const g of list) len += g.attributes[k].array.length;
+    const arr = new Float32Array(len); let o = 0; for (const g of list) { arr.set(g.attributes[k].array, o); o += g.attributes[k].array.length; }
+    out.setAttribute(k, new THREE.BufferAttribute(arr, n)); }
+  out.computeBoundingSphere(); return out;
+}
+function mergeByMat(g) {
+  g.updateMatrixWorld(true); const by = new Map();
+  g.traverse(o => { if (!o.isMesh) return; let gg = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(); gg.applyMatrix4(o.matrixWorld);
+    for (const k of Object.keys(gg.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') gg.deleteAttribute(k);
+    if (!gg.attributes.uv) gg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(gg.attributes.position.count * 2), 2));
+    gg.clearGroups(); (by.get(o.material) || by.set(o.material, []).get(o.material)).push(gg); });
+  const out = new THREE.Group(); out.rotation.copy(g.rotation);
+  for (const [m, list] of by) { const mg = mergeGeometries(list); if (mg) out.add(new THREE.Mesh(mg, m)); }
+  out.rotation.set(0, 0, 0); return out;
+}
+const BASE_EXITS = [.45, 2.05, 3.6, 5.1]; // ângulos das saídas da base (futuras lanes)
+function barR(a) { return 108 + Math.sin(a * 3 + .7) * 3 + Math.sin(a * 7 + 2.1) * 1.6 + Math.sin(a * 13) * .8; }
+function buildBarricades(y) {
+  const B = barMats(), N = 165, R0 = 112;
+  for (let i = 0; i < N; i++) {
+    const a = i / N * TAU + rand(-.008, .008);
+    if (BASE_EXITS.some(x => Math.abs(angDiff(a, x)) < .055)) continue; // saídas: caminhos livres para fora da base
+    if (Math.random() < .06) continue; // brechas
+    const style = (Math.floor(i / 3) * 5 + (i % 3 === 1 ? 2 : 0)) % 7;
+    const g = mergeByMat(barricadePiece(style, B)); g.scale.set(1.3, 1.35, 1.3); // peças encostadas umas nas outras
+    const rr = barR(a) + rand(-1.6, 1.6); // contorno irregular, peças desalinhadas
+    g.position.set(Math.cos(a) * rr, y, Math.sin(a) * rr); g.rotation.y = -a + Math.PI / 2 + rand(-.35, .35);
+    shadowAll(g); world.add(g);
+    addProp('barrier', g.position.x, g.position.z, 2.2, 1.6, 30, [g], { hex: style === 1 ? '#222222' : style === 2 ? '#8c7b56' : style >= 3 && style <= 5 ? '#7a4424' : '#b5b2a8' });
+  }
+  // bagunça: peças soltas para dentro/fora e "funis" nas saídas, abertos para fora como num posto de controle
+  const place = (style, x, z, ry) => { const g = mergeByMat(barricadePiece(style, B)); g.scale.set(1.3, 1.35, 1.3); g.position.set(x, y, z); g.rotation.y = ry; shadowAll(g); world.add(g);
+    addProp('barrier', x, z, 2.2, 1.6, 30, [g], { hex: '#7a4424' }); };
+  for (const ex of BASE_EXITS) for (const s of [-1, 1]) { const a = ex + s * .07, r = barR(a) + 5; place((Math.random() * 7) | 0, Math.cos(a) * r, Math.sin(a) * r, -a + Math.PI / 2 + s * .7); }
+  for (let i = 0; i < 18; i++) { const a = rand(0, TAU); if (BASE_EXITS.some(x => Math.abs(angDiff(a, x)) < .09)) continue; const r = barR(a) + (Math.random() < .5 ? rand(-9, -4) : rand(4, 7));
+    place((Math.random() * 7) | 0, Math.cos(a) * r, Math.sin(a) * r, rand(0, TAU)); }
+}
 function addProp(type, x, z, r, h, hp, objs, extra = {}) {
   const o = Object.assign({ type, x, z, y: region.baseH, r, h, hp, maxHp: hp, alive: true, parts: [], objs, prop: true }, extra);
   if (objs && objs[0]) o.hex = hexOf(objs[0]);
@@ -3636,15 +3765,32 @@ function updatePlayer(dt) {
     else v.heat = Math.max(0, (v.heat || 0) - dt * 1.5);
   }
   // pontos de rearme/reparo: helicóptero pousado no heliponto, tanque parado no pátio
-  G.rearm = false;
+  G.rearm = false; G.refuel = false;
+  // combustível: tudo que anda gasta; parado gasta pouco; aéreo gasta sempre (motor ligado)
+  if (v.cls !== 'turret') {
+    if (v.fuel === undefined) v.fuel = 1;
+    const mv = v.cls === 'heli' ? 1 : Math.min(1, Math.abs(v.speed || 0) / 12);
+    const burn = (v.def.fuelBurn || (v.cls === 'heli' ? 1 / 300 : 1 / 420)) * (.15 + .85 * mv) * (easy() ? .7 : 1);
+    v.fuel = Math.max(0, v.fuel - burn * dt);
+    if (v.fuel <= 0) { // pane seca: tanque se arrasta, aeronave perde sustentação
+      if (v.cls === 'heli') { v.vel.y = Math.min(v.vel.y, -3); v.vel.x *= 1 - dt; v.vel.z *= 1 - dt; }
+      else v.speed = clamp(v.speed, -2.5, 2.5);
+      if (!G.dryWarned) { G.dryWarned = true; radio('SEM COMBUSTÍVEL! Volte ao ponto de reabastecimento.'); sfx('alarm', .8); }
+    } else if (v.fuel < .2 && !G.lowFuelWarned) { G.lowFuelWarned = true; radio('Combustível baixo (20%).'); sfx('beep'); }
+    if (v.fuel > .3) G.lowFuelWarned = G.dryWarned = false;
+  }
   const pad = PADS[v.kind];
   if (pad && v.cls !== 'turret') {
     const dpad = Math.hypot(v.pos.x - pad[0], v.pos.z - pad[1]);
     const still = v.cls === 'heli' ? (v.pos.y - heliGround(v) < 1.5 && Math.hypot(v.vel.x, v.vel.z) < 2) : Math.abs(v.speed) < 1;
     if (dpad < (v.cls === 'heli' ? 11 : 9) && still) {
+      const fuelK = baseSupply('Combustível'), ammoK = baseSupply('Munição');
       G.rearm = true;
       v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .08 * dt);
-      v.def.weapons.forEach((w, i) => { if (w.ammo !== undefined) v.reloadT[i] += dt * 4; });
+      const R0 = G.res || (resetResources(), G.res);
+      if (ammoK > 0 && R0.municao > 0 && R0.energia > 0) v.def.weapons.forEach((w, i) => { if (w.ammo !== undefined && v.ammo[i] < w.ammo) { v.reloadT[i] += dt * 4 * ammoK; R0.municao = Math.max(0, R0.municao - 3 * dt); } });
+      if (fuelK > 0 && R0.combustivel > 0 && v.fuel !== undefined && v.fuel < 1) { const add = Math.min(1 - v.fuel, dt * .12 * fuelK); v.fuel += add; R0.combustivel = Math.max(0, R0.combustivel - add * 60); G.refuel = true; }
+      G.supplyK = [R0.combustivel > 0 ? fuelK : 0, R0.municao > 0 ? ammoK : 0];
     }
   }
   const primaryBlocked = (v.cls === 'turret' && v.overT > 0) || (v.cls === 'heli' && !v.gunOK);
@@ -4463,6 +4609,8 @@ function startMission(m, arcadeVeh) {
   setupRing();
   lockPointer();
   showGuide(player.kind);
+  resetResources(); hideBanner();
+  loadInfantry().then(() => { for (const u of INF.units) world.remove(u.m); INF.units.length = 0; if (G.state === 'play') spawnInfantry(3); });
   preloadMission();
 }
 // carrega tudo antes de começar: compila os shaders da cena (materiais, luzes, sombras) com a tela de carregamento,
@@ -4638,7 +4786,7 @@ function onKill(e) {
 }
 function updateMission(dt) {
   const m = G.mission;
-  G.time += dt; enemyCommander(dt);
+  G.time += dt; enemyCommander(dt); updateResources(dt);
   // ondas
   if (m.arcade) {
     waveDelay += dt; // onda nova a cada 45 s mesmo com inimigos vivos (ou antes, se limpar o céu)
@@ -4774,7 +4922,8 @@ function updateHud(dt) {
   if (G.leadT && G.leadT.alive && v && v.alive) scr(G.leadPt, ld); else ld.style.display = 'none';
   if (v && v.cls === 'heli' && v.alive && G.altFlash > 0 && !msg) { msg = 'ALTITUDE ALVO ' + Math.round(v.altT) + ' m' + (v.altT <= HELI.minAgl + .1 ? ' (mínima)' : v.altT >= HELI.maxAgl - .1 ? ' (máxima)' : ''); }
   if (G.altFlash > 0) G.altFlash -= dt;
-  if (G.rearm && !msg) msg = 'REARMANDO E REPARANDO · ' + Math.round(v.hp / v.maxHp * 100) + '%';
+  if (G.rearm && !msg) { const k = G.supplyK || [1, 1];
+    msg = (k[1] > 0 ? 'REARMANDO' : 'SEM MUNIÇÃO NA BASE') + ' · ' + (k[0] > 0 ? 'ABASTECENDO ' + Math.round((v.fuel ?? 1) * 100) + '%' : 'SEM COMBUSTÍVEL NA BASE') + ' · REPARO ' + Math.round(v.hp / v.maxHp * 100) + '%'; }
   if (G.autoAim && G.autoTgt && !msg) msg = 'MIRA AUTOMÁTICA · ' + G.autoTgt.def.name;
   if (G.zoom > 1 && !msg) msg = 'ZOOM ' + G.zoom + '×';
   note.textContent = msg; note.className = bad ? 'bad' : '';
@@ -4791,7 +4940,7 @@ function updateHud(dt) {
   $('w1').innerHTML = `<span>${W[0].name}</span><b>${wtxt(0)}</b>`;
   $('w2').innerHTML = `<span>${W[1].name}</span><b>${wtxt(1)}</b>`;
   const extra = G.mode === 'arcade' ? `Onda ${G.wave} · ${G.score} pts` : fmtTime(G.time) + ' · ' + G.score + ' pts';
-  $('spd').innerHTML = `<span>${v.cls === 'heli' ? 'Alt ' + Math.round(v.pos.y - heliGround(v) + 2) + ' m · alvo ' + Math.round((v.altT ?? 0)) + ' m' : v.cls === 'tank' ? Math.round(Math.abs(v.speed) * 3.6) + ' km/h' : ''}${v.rapid > 0 ? ' · cadência dupla' : ''}</span><b>${extra}</b>`;
+  $('spd').innerHTML = `<span>${v.fuel !== undefined ? '<b style="color:' + (v.fuel < .2 ? '#ff6a5a' : '#ffd27a') + '">⛽ ' + Math.round(v.fuel * 100) + '%</b> · ' : ''}${v.cls === 'heli' ? 'Alt ' + Math.round(v.pos.y - heliGround(v) + 2) + ' m · alvo ' + Math.round((v.altT ?? 0)) + ' m' : v.cls === 'tank' ? Math.round(Math.abs(v.speed) * 3.6) + ' km/h' : ''}${v.rapid > 0 ? ' · cadência dupla' : ''}</span><b>${extra}</b>`;
   const ol = $('objList');
   ol.innerHTML = '';
   for (const o of objectives) {
@@ -5215,6 +5364,47 @@ function blackWatch() {
   try { radio('Tela preta detectada: modo de segurança ' + safeLevel + '/3 (efeitos reduzidos).'); } catch (e) { }
 }
 const _q0 = new THREE.Quaternion();
+// ============================================================ infantaria importada (técnicos: reparo, hackear, programar)
+// Nada de esqueleto feito pela IA: o jogo só usa um personagem pronto e animado em assets/models/infantaria.glb
+// (glTF binário com animações; nomes procurados: idle, walk/run, work/interact/repair). Sem o arquivo, não há infantaria.
+// Precisa de lib/addons/loaders/GLTFLoader.js e lib/addons/utils/SkeletonUtils.js (do mesmo three r170).
+const INF = { ready: false, tried: false, src: null, clips: [], units: [], loadErr: '' };
+async function loadInfantry() {
+  if (INF.tried) return; INF.tried = true;
+  try {
+    const ok = await fetch('assets/models/infantaria.glb', { method: 'HEAD' }).then(r => r.ok).catch(() => false);
+    if (!ok) { INF.loadErr = 'sem assets/models/infantaria.glb'; return; }
+    const [{ GLTFLoader }, SU] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/utils/SkeletonUtils.js')]);
+    const gltf = await new GLTFLoader().loadAsync('assets/models/infantaria.glb');
+    INF.src = gltf.scene; INF.clips = gltf.animations; INF.clone = SU.clone;
+    const bb = new THREE.Box3().setFromObject(INF.src), hgt = bb.max.y - bb.min.y || 1; INF.scale = 1.8 / hgt; // ~1,80 m
+    INF.ready = true;
+  } catch (e) { INF.loadErr = String(e && e.message || e); console.warn('Infantaria não carregada:', INF.loadErr); }
+}
+function infClip(names) { for (const n of names) { const c = INF.clips.find(c => c.name.toLowerCase().includes(n)); if (c) return c; } return INF.clips[0]; }
+function spawnInfantry(n = 3) {
+  if (!INF.ready) return;
+  const hb = buildings.find(b => b.name === 'Hangar' && b.alive) || buildings[0]; if (!hb) return;
+  for (let i = 0; i < n; i++) {
+    const m = INF.clone(INF.src); m.scale.setScalar(INF.scale); m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    m.position.set(hb.pos.x + rand(-6, 6), region.baseH, hb.pos.z + rand(-6, 6)); world.add(m);
+    const mix = new THREE.AnimationMixer(m), act = {};
+    for (const [k, names] of [['idle', ['idle', 'stand']], ['walk', ['walk', 'run']], ['work', ['work', 'interact', 'repair', 'punch', 'use']]]) { const c = infClip(names); if (c) act[k] = mix.clipAction(c); }
+    const u = { m, mix, act, cur: null, tgt: null, role: 'reparo', speed: 3.2 };
+    infPlay(u, 'idle'); INF.units.push(u);
+  }
+}
+function infPlay(u, k) { const a = u.act[k] || u.act.idle; if (!a || u.cur === a) return; a.reset().fadeIn(.25).play(); if (u.cur) u.cur.fadeOut(.25); u.cur = a; }
+function updateInfantry(dt) { // técnicos andam até o prédio mais danificado e consertam (nunca combatem)
+  for (const u of INF.units) {
+    u.mix.update(dt);
+    if (!u.tgt || !u.tgt.alive || u.tgt.hp >= u.tgt.maxHp) { u.tgt = null; let worst = .97; for (const b of buildings) if (b.alive && !b.civil && b.hp / b.maxHp < worst) { worst = b.hp / b.maxHp; u.tgt = b; } }
+    if (!u.tgt) { infPlay(u, 'idle'); continue; }
+    const dx = u.tgt.pos.x - u.m.position.x, dz = u.tgt.pos.z - u.m.position.z, d = Math.hypot(dx, dz), stop = (u.tgt.radius || 6) + 1.5;
+    if (d > stop) { infPlay(u, 'walk'); u.m.position.x += dx / d * u.speed * dt; u.m.position.z += dz / d * u.speed * dt; u.m.rotation.y = Math.atan2(dx, dz); u.m.position.y = heightAt(u.m.position.x, u.m.position.z); }
+    else { infPlay(u, 'work'); u.tgt.hp = Math.min(u.tgt.maxHp, u.tgt.hp + u.tgt.maxHp * .006 * dt); }
+  }
+}
 function updateVehLightsFrame(dt) {
   for (const h of VEH_LIGHTS) {
     if (h.kind !== 'tower' || !h.v.alive) continue;
@@ -5295,7 +5485,7 @@ function frame() {
     const v = player; const p = _c.copy(v.pos); p.y += v.def.cam.pivot + 1;
     spot.position.copy(p); spot.target.position.copy(G.aimPoint);
   } else if (S.searchlight) { spot.position.set(0, region.baseH + 30, 0); spot.target.position.set(Math.sin(menuAng * 3) * 80, region.baseH, Math.cos(menuAng * 3) * 80); }
-  updateVehLightsFrame(dt);
+  updateVehLightsFrame(dt); if (INF.units.length && G.state === 'play' && !G.paused) updateInfantry(dt);
   if (G.state === 'play' && !G.paused) updateVehDamage(dt);
   // sombras das luzes coloridas: uma luz atualizada por quadro (economiza 3/4 do custo)
   frameNo++; const cl = COLOR_LIGHTS[frameNo % COLOR_LIGHTS.length]; if (cl.castShadow) cl.shadow.needsUpdate = true;
