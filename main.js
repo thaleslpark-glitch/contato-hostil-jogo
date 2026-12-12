@@ -168,7 +168,7 @@ const _sd = new THREE.Vector3();
 const starPass = new StarPass();
 composer.addPass(starPass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.6, 0.45, 0.9);
-bloom.compositeMaterial.uniforms.bloomFactors.value = [1.0, .85, .5, .06, 0]; // mips baixos quase sem peso: borrão redondo, não quadrado
+bloom.compositeMaterial.uniforms.bloomFactors.value = [1.0, .8, .32, .03, 0]; // mips baixos quase sem peso: borrão redondo, não quadrado
 // pontos muito brilhantes viravam um QUADRADO no bloom (o desfoque separável é cortado num raio fixo):
 // comprime o brilho que entra no bloom (compressão suave, sem teto duro) — a luz continua forte, o borrão fica redondo
 { const hp = bloom.materialHighPassFilter; hp.fragmentShader = hp.fragmentShader.replace(/gl_FragColor = mix\( outputColor, texel, alpha \);/,
@@ -742,6 +742,21 @@ function assignShipFlares() { // as 8 naves voadoras mais próximas da câmera g
   const cand = enemies.filter(e => e.alive && !e.dying && e.hostile && e.kind !== 'crawler' && e.kind !== 'buggy' && e.kind !== 'power').sort((a, b) => a.pos.distanceToSquared(camera.position) - b.pos.distanceToSquared(camera.position)).slice(0, 8);
   for (let k = 0; k < 8; k++) if (SHIP_FL[k] && (!SHIP_FL[k].alive || !cand.includes(SHIP_FL[k]))) SHIP_FL[k] = null;
   for (const e of cand) if (!SHIP_FL.includes(e)) { const k = SHIP_FL.indexOf(null); if (k >= 0) { SHIP_FL[k] = e; const f = FLARES.find(x => x.ship === k); if (f) f.cur = 0; } }
+}
+// luz de nave NUNCA quadrada: de longe a estrela encolheria a 2–3 px e o bloom a espalharia num quadrado.
+// Tamanho mínimo na tela (a forma de estrela continua legível) e brilho caindo com a distância.
+const STAR_MIN_PX = 18;
+function updateShipStars() {
+  const H = renderer.domElement.clientHeight || innerHeight, k = H / (2 * Math.tan(camera.fov * DEG / 2));
+  for (const e of enemies) {
+    const st = e.mesh && e.mesh.userData.stars; if (!st || !st.length) continue;
+    const ms = e.mesh.scale.x, d = Math.max(1, camera.position.distanceTo(e.pos));
+    for (const sp of st) {
+      const px = sp.userData.s0 * ms * k / d;
+      if (px >= STAR_MIN_PX) { sp.scale.setScalar(sp.userData.s0); sp.material.opacity = sp.userData.op0; }
+      else { sp.scale.setScalar(sp.userData.s0 * STAR_MIN_PX / px); sp.material.opacity = sp.userData.op0 * clamp(px / STAR_MIN_PX, .12, 1) * .8; }
+    }
+  }
 }
 function updateFlares() {
   if (FLARES_DIRTY && LAMP_HEADS.length) buildFlares();
@@ -1810,7 +1825,8 @@ function spawnEnemy(kind, opt = {}) {
   if (kind === 'power') {
     const P = POWERS[opt.ptype];
     mesh3 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.7, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(...P.col), wireframe: false }));
-  } else mesh3 = TEMPL[kind].clone();
+  } else { mesh3 = TEMPL[kind].clone(); // luzes da nave: material próprio p/ apagar de longe sem afetar as outras
+    mesh3.userData.stars = []; mesh3.traverse(o => { if (o.isSprite && o.userData.star) { o.material = o.material.clone(); o.material.userData.shared = false; o.userData.op0 = o.material.opacity; o.userData.s0 = o.scale.x; mesh3.userData.stars.push(o); } }); }
   if (kind === 'dropship') mesh3.userData.ring = mesh3.children.find(c => c.geometry && c.geometry.type === 'TorusGeometry');
   const e = { kind, def, mesh: mesh3, pos: mesh3.position, vel: V3(), hp: def.hp, maxHp: def.hp, radius: def.radius, alive: true, dying: false, t: 0, cd: rand(.5, 2), state: 'attack', hostile: kind !== 'power', ptype: opt.ptype };
   if (kind === 'dropship' && G.mission && G.mission.bossHp) e.hp = e.maxHp = Math.round(def.hp * G.mission.bossHp);
@@ -4447,6 +4463,26 @@ function startMission(m, arcadeVeh) {
   setupRing();
   lockPointer();
   showGuide(player.kind);
+  preloadMission();
+}
+// carrega tudo antes de começar: compila os shaders da cena (materiais, luzes, sombras) com a tela de carregamento,
+// em vez de travar o primeiro quadro da missão por 3–4 s
+function preloadMission() {
+  if (G.noPreload) return;
+  let ov = $('loadOv');
+  if (!ov) { ov = document.createElement('div'); ov.id = 'loadOv';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(circle,#0b1a14 0%,#020605 75%);color:#a8ffcf;font:600 22px Chakra Petch,system-ui,sans-serif;letter-spacing:.08em';
+    ov.innerHTML = '<div>CARREGANDO MISSÃO…</div><div style="width:260px;height:4px;background:#12301f;overflow:hidden"><div id="loadBar" style="width:30%;height:100%;background:#5fffa0;animation:ldmv 1s linear infinite"></div></div><style>@keyframes ldmv{from{transform:translateX(-100%)}to{transform:translateX(340%)}}</style>';
+    document.body.appendChild(ov); }
+  ov.style.display = 'flex'; G.loading = true;
+  const tok = G.loadTok = (G.loadTok || 0) + 1;
+  const done = () => { if (tok !== G.loadTok) return; G.loading = false; ov.style.display = 'none'; clock.getDelta(); };
+  // espera a tela de carregamento aparecer, então compila tudo de uma vez (compileAsync às vezes não terminava)
+  requestAnimationFrame(() => setTimeout(() => {
+    if (tok !== G.loadTok) return;
+    try { renderer.compile(scene, camera); composer.render(); } catch (e) { } // 1º quadro (pós + sombras) atrás da tela
+    requestAnimationFrame(done);
+  }, 30));
 }
 // guia de controles: aparece na primeira vez com cada veículo (H mostra de novo); o jogo fica pausado enquanto aberto
 const GUIDES = {
@@ -5215,6 +5251,7 @@ function adaptQuality(rawDt) {
 }
 function frame() {
   requestAnimationFrame(frame);
+  if (G.loading) { clock.getDelta(); return; } // missão carregando: nada anda nem é desenhado
   const rawDt = clock.getDelta(), dt = Math.min(rawDt, .05);
   adaptQuality(rawDt);
   pollPad(dt); edgeTurn(dt);
@@ -5253,7 +5290,7 @@ function frame() {
   _b.copy(_c).addScaledVector(sunDir, 600);
   sun.position.copy(_b); sun.target.position.copy(_c);
   sky.position.copy(camera.position);
-  updateSky(dt); updateFlares();
+  updateSky(dt); updateFlares(); updateShipStars();
   if (player && S.searchlight && G.state === 'play') {
     const v = player; const p = _c.copy(v.pos); p.y += v.def.cam.pivot + 1;
     spot.position.copy(p); spot.target.position.copy(G.aimPoint);
