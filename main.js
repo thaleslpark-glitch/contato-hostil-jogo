@@ -228,8 +228,8 @@ const DEFAULT_GFX = {
   shadowBias: -0.0005, shadowNormalBias: 0.5, shadowRange: 170,
   skyTop: '#2d6ad6', skyHorizon: '#bdd8f0', skyGround: '#6b6f68', stars: 0,
   fogSync: true, fogColor: '#bdd8f0', fogDensity: 0.0010,
-  plasmaFx: true, allyMarks: true, nextArrow: true, gunAssist: 6, gunSeek: 3, flares: false, flareSize: 1.7, flareStrength: 1, flareBoom: 1, flareTwinkle: .25, flareSpin: .6,
-  starExtra: .5, starFx: true, starRays: 6, starAngle: 15, starLen: 2.4, starStrength: .8, starThr: 1.4, starDisp: .3, starSpin: .35, starTwinkle: .3, starCenter: .25, starIso: .85, starIrreg: 1,
+  envInt: .35, camFill: .25, plasmaFx: true, allyMarks: true, nextArrow: true, gunAssist: 6, gunSeek: 3, flares: true, flareSize: .95, flareStrength: .6, flareBoom: 1, flareTwinkle: .25, flareSpin: 1,
+  starExtra: .5, starFx: false, starRays: 6, starAngle: 15, starLen: 2.4, starStrength: .8, starThr: 1.4, starDisp: .3, starSpin: .35, starTwinkle: .3, starCenter: .25, starIso: .85, starIrreg: 1,
   exposure: 1.0, toneMap: 'ACES', bloom: true, bloomStrength: 0.6, bloomRadius: 0.45, bloomThreshold: 0.9,
   dynLights: true, explLight: 1.0, explColor: '#ffa050', fireBright: 1.0, particles: 1.0,
   searchlight: false, searchShadow: true, resolution: 1.0, sens: 0.0022, invertY: false,
@@ -276,10 +276,10 @@ const PRESETS = {
   'Tempestade': { baseColor: '#5a6470', baseInt: 0.3, skyLight: '#8a949e', groundLight: '#2a2a2a', hemiInt: 0.7, sunColor: '#c8d0d8', sunInt: 0.9, sunAz: 100, sunEl: 60, shadowStrength: 0.35, skyTop: '#3c434b', skyHorizon: '#78828c', skyGround: '#3a3d40', fogColor: '#6e7882', fogDensity: 0.0035, exposure: 0.95 },
   'Céu Ossari': { baseColor: '#3a1a4a', baseInt: 0.3, skyLight: '#b06aff', groundLight: '#103020', hemiInt: 0.7, sunColor: '#7dff9a', sunInt: 2.6, sunAz: 320, sunEl: 22, skyTop: '#1a0630', skyHorizon: '#c04aa0', skyGround: '#20102a', fogColor: '#7a3a8a', fogDensity: 0.0016, bloomStrength: 1.0, explColor: '#a0ff60', stars: 0.5 }
 };
-const KEEP_KEYS = ['starIso', 'starIrreg', 'plasmaFx', 'allyMarks', 'nextArrow', 'gunAssist', 'gunSeek', 'flareBoom', 'turretEdge', 'edgeBand', 'edgeSpeed', 'flares', 'flareSize', 'flareStrength', 'flareTwinkle', 'flareSpin', 'starExtra', 'starSpin', 'starTwinkle', 'starCenter', 'starFx', 'starRays', 'starAngle', 'starLen', 'starStrength', 'starThr', 'starDisp', 'particles', 'sens', 'invertY', 'missionLighting', 'shadows', 'searchShadow', 'ctrl', 'aimAssist', 'padSens', 'wheelSens', 'ownFx', 'heliCam', 'mouseMode', 'cursorTurn', 'pbr', 'autoQ', 'groundK'];
+const KEEP_KEYS = ['envInt', 'camFill', 'starIso', 'starIrreg', 'plasmaFx', 'allyMarks', 'nextArrow', 'gunAssist', 'gunSeek', 'flareBoom', 'turretEdge', 'edgeBand', 'edgeSpeed', 'flares', 'flareSize', 'flareStrength', 'flareTwinkle', 'flareSpin', 'starExtra', 'starSpin', 'starTwinkle', 'starCenter', 'starFx', 'starRays', 'starAngle', 'starLen', 'starStrength', 'starThr', 'starDisp', 'particles', 'sens', 'invertY', 'missionLighting', 'shadows', 'searchShadow', 'ctrl', 'aimAssist', 'padSens', 'wheelSens', 'ownFx', 'heliCam', 'mouseMode', 'cursorTurn', 'pbr', 'autoQ', 'groundK'];
 const easy = () => S.ctrl !== 'Clássico';
 const S = Object.assign({}, DEFAULT_GFX, PRESETS['Noite Ossari (retrô)'], { preset: 'Noite Ossari (retrô)' }, store.get('ch_gfx8', {}));
-if (!store.get('ch_starv4')) { Object.assign(S, { starFx: true, starThr: 1.4, starLen: 2.4, starStrength: .8, starCenter: .25, starIso: .85, starIrreg: 1, flares: false }); store.set('ch_starv4', 1); }
+if (!store.get('ch_starv6')) { Object.assign(S, { starFx: false, flares: true, flareSize: .95, flareStrength: .6 }); store.set('ch_starv6', 1); } // estrelas direcionais por luz (filtro de tela desligado)
 
 // céu
 const skyMat = new THREE.ShaderMaterial({
@@ -402,10 +402,32 @@ function applySky() {
   setPhotoSky(S.photo);
 }
 // céu fotográfico: fundo equiretangular 2K + iluminação de ambiente (PMREM) a partir da versão 512
+// ILUMINAÇÃO "DE ENGENHARIA" (como o RealView do SolidWorks e os estilos sombreados do AutoCAD):
+// 1) IBL: o próprio céu da cena vira mapa de ambiente (PMREM), então metal e pintura refletem o céu e as sombras
+//    nunca ficam pretas chapadas; refeito só quando as cores do céu mudam (nunca por quadro)
+// 2) luz de preenchimento presa à câmera, fraca e sem sombra: toda face virada para você fica legível
+const SKYENV = { key: '', rt: null, pm: null };
+function skyEnvUpdate() {
+  if (PHOTO.cur) return; // céu de foto já tem seu próprio ambiente
+  const key = S.skyTop + S.skyHorizon + S.skyGround;
+  if (key !== SKYENV.key) {
+    SKYENV.key = key;
+    try {
+      SKYENV.pm = SKYENV.pm || new THREE.PMREMGenerator(renderer);
+      const sc = new THREE.Scene(), m = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), skyMat); sc.add(m);
+      const rt = SKYENV.pm.fromScene(sc, 0, .1, 300); if (SKYENV.rt) SKYENV.rt.dispose(); SKYENV.rt = rt; m.geometry.dispose();
+    } catch (e) { SKYENV.rt = null; }
+  }
+  scene.environment = S.envInt > 0 && SKYENV.rt ? SKYENV.rt.texture : null; scene.environmentIntensity = S.envInt;
+  CAMFILL.intensity = S.camFill;
+}
+const CAMFILL = new THREE.DirectionalLight(0xffffff, 0); CAMFILL.castShadow = false; scene.add(CAMFILL, CAMFILL.target);
+function updateCamFill() { if (!CAMFILL.intensity) return; CAMFILL.position.copy(camera.position).add(_cf.set(0, 4, 0)); camera.getWorldDirection(_cf); CAMFILL.target.position.copy(camera.position).addScaledVector(_cf, 50); }
+const _cf = new THREE.Vector3();
 const PHOTO = { cur: null, bg: {}, env: {}, loader: new THREE.TextureLoader() };
 function setPhotoSky(name) {
   if (PHOTO.cur === name) return; PHOTO.cur = name;
-  if (!name) { scene.background = null; scene.environment = null; sky.visible = true; return; }
+  if (!name) { scene.background = null; scene.environment = null; sky.visible = true; skyEnvUpdate(); return; }
   const ready = () => { if (PHOTO.cur !== name) return; scene.background = PHOTO.bg[name]; scene.environment = PHOTO.env[name] || null; scene.environmentIntensity = .5; sky.visible = false; };
   if (PHOTO.bg[name]) return ready();
   PHOTO.loader.load('assets/sky/' + name + '.jpg', tx => {
@@ -580,49 +602,65 @@ function makeFlareTex(seed, extra) {
   const ray = (ang, len, w, a0) => {
     g.save(); g.translate(C0, C0); g.rotate(ang);
     const gr = g.createLinearGradient(0, 0, len, 0);
-    gr.addColorStop(0, `rgba(255,255,255,${a0})`); gr.addColorStop(.18, `rgba(255,255,255,${a0 * .55})`); gr.addColorStop(.55, `rgba(255,255,255,${a0 * .18})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = gr; g.beginPath(); g.moveTo(0, -w); g.quadraticCurveTo(len * .3, -w * .32, len, 0); g.quadraticCurveTo(len * .3, w * .32, 0, w); g.closePath(); g.fill(); g.restore();
+    gr.addColorStop(0, `rgba(255,255,255,${a0})`); gr.addColorStop(.15, `rgba(255,255,255,${a0 * .6})`); gr.addColorStop(.5, `rgba(255,255,255,${a0 * .2})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    // base GROSSA e ponta FINA: a largura cai rápido perto do centro e vira um fio até a ponta
+    g.fillStyle = gr; g.beginPath(); g.moveTo(0, -w); g.bezierCurveTo(len * .08, -w * .55, len * .22, -w * .1, len, 0); g.bezierCurveTo(len * .22, w * .1, len * .08, w * .55, 0, w); g.closePath(); g.fill(); g.restore();
   };
   const n = 6, rot = rnd() * TAU;
   for (let k = 0; k < n; k++) {
     const ang = rot + k * TAU / n + (rnd() - .5) * 26 * DEG;           // ângulos livres, não retos
-    ray(ang, C0 * (.55 + rnd() * .45), 5 + rnd() * 5, .75 + rnd() * .2);
-    if (rnd() < .5) ray(ang + (rnd() - .5) * 8 * DEG, C0 * (.25 + rnd() * .2), 2 + rnd() * 2, .35); // raio fino secundário
+    ray(ang, C0 * (.55 + rnd() * .45), 13 + rnd() * 8, .5 + rnd() * .15);
+    if (rnd() < .5) ray(ang + (rnd() - .5) * 8 * DEG, C0 * (.25 + rnd() * .2), 5 + rnd() * 3, .35); // raio fino secundário
   }
   if (extra) for (const off of [0, Math.PI]) ray(rot + TAU / 12 + off + (rnd() - .5) * 10 * DEG, C0 * (.35 + rnd() * .2), 3, .45); // 2 pontas extras curtas
   // núcleo gordo e suave (sem disco branco sólido)
-  const cg = g.createRadialGradient(C0, C0, 0, C0, C0, 46); cg.addColorStop(0, 'rgba(255,255,255,.55)'); cg.addColorStop(.35, 'rgba(255,255,255,.22)'); cg.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = cg; g.fillRect(C0 - 46, C0 - 46, 92, 92);
+  const cg = g.createRadialGradient(C0, C0, 0, C0, C0, 64); cg.addColorStop(0, 'rgba(255,255,255,.3)'); cg.addColorStop(.4, 'rgba(255,255,255,.1)'); cg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = cg; g.fillRect(C0 - 64, C0 - 64, 128, 128);
   const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 4; return tx;
 }
 for (let i = 0; i < 10; i++) FLARE_TEX.push(makeFlareTex(i + 1, i % 3 === 2));
 const FLARES = []; let FLARES_DIRTY = true;
 function addFlare(o) {
-  const mat = new THREE.SpriteMaterial({ map: FLARE_TEX[FLARES.length % FLARE_TEX.length], color: new THREE.Color(o.color || '#ffffff').multiplyScalar(2.6), transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, sizeAttenuation: false, fog: false, opacity: 0 });
+  const mat = new THREE.SpriteMaterial({ map: FLARE_TEX[FLARES.length % FLARE_TEX.length], color: new THREE.Color(o.color || '#ffffff').multiplyScalar(1.8), transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, sizeAttenuation: false, fog: false, opacity: 0 });
   const sp = new THREE.Sprite(mat); sp.renderOrder = 5; sp.layers.set(1); scene.add(sp);
   FLARES.push(Object.assign({ sp, ph: Math.random() * TAU, fq: 1.5 + Math.random() * 3, rot0: Math.random() * TAU, size: .16, str: 1 }, o));
 }
 function clearFlares() { for (const f of FLARES) { scene.remove(f.sp); f.sp.material.dispose(); } FLARES.length = 0; }
 function buildFlares() {
   clearFlares(); FLARES_DIRTY = false;
-  for (const h of LAMP_HEADS) { const a = h.a; addFlare({ color: '#ffd9a8', pos: o => h.g.localToWorld(o.set(0, 8.95, 0)), dir: o => o.set(-Math.cos(a) * .35, -1, -Math.sin(a) * .35).normalize(), c0: Math.cos(178 * DEG), c1: Math.cos(80 * DEG), kMin: .8, alive: () => h.prop.alive && h.g.parent && S.lampInt > 0, size: .16 }); }
-  COLOR_LIGHTS.forEach((l, i) => addFlare({ color: '#' + l.color.getHexString(), live: l, pos: o => o.copy(l.position), dir: null, alive: () => !l.userData.dead && l.intensity > 0, size: .17, str: 1 }));
-  for (const h of VEH_LIGHTS) addFlare({ color: '#fff2dc', live: h.L, pos: o => h.L.getWorldPosition(o), dir: o => { h.L.target.getWorldPosition(_fl2); return o.copy(_fl2).sub(h.L.getWorldPosition(_fl3)).normalize(); }, c0: Math.cos(Math.min(2.9, h.L.angle * 7)), c1: Math.cos(h.L.angle * 2), kMin: .65, alive: () => !h.dead && h.L.intensity > 0 && h.v !== player, size: h.kind === 'tower' ? .24 : .12 }); // as do próprio veículo não (ficariam coladas na câmera)
+  for (const h of LAMP_HEADS) { const a = h.a; addFlare({ color: '#ffd9a8', pos: o => h.g.localToWorld(o.set(0, 8.95, 0)), dir: o => o.set(-Math.cos(a) * .35, -1, -Math.sin(a) * .35).normalize(), c0: Math.cos(150 * DEG), c1: Math.cos(65 * DEG), kMin: .12, alive: () => h.prop.alive && h.g.parent && S.lampInt > 0, size: .14 }); }
+  COLOR_LIGHTS.forEach((l, i) => addFlare({ color: '#' + l.color.getHexString(), live: l, pos: o => o.copy(l.position), dir: null, alive: () => !l.userData.dead && l.intensity > 0, size: .12, str: .5 }));
+  for (let k = 0; k < 8; k++) addFlare({ color: '#cfa8ff', ship: k, pos: o => { const e = SHIP_FL[k]; return o.copy(e.pos).addScaledVector(shipBack(e, _fl3), e.radius * .8); },
+    dir: o => shipBack(SHIP_FL[k], o), alive: () => { const e = SHIP_FL[k]; return !!e && e.alive && !e.dying; },
+    c0: Math.cos(26 * DEG), c1: Math.cos(9 * DEG), size: .08, str: .55 });   // só de trás, dentro de ~25°
+  for (const h of VEH_LIGHTS) addFlare({ color: '#fff2dc', live: h.L, pos: o => h.L.getWorldPosition(o), dir: o => { h.L.target.getWorldPosition(_fl2); return o.copy(_fl2).sub(h.L.getWorldPosition(_fl3)).normalize(); }, c0: Math.cos(Math.min(2.4, h.L.angle * 4)), c1: Math.cos(h.L.angle * 1.3), kMin: .1, alive: () => !h.dead && h.L.intensity > 0 && h.v !== player, size: h.kind === 'tower' ? .24 : .12 }); // as do próprio veículo não (ficariam coladas na câmera)
 }
 const _fl1 = new THREE.Vector3(), _fl2 = new THREE.Vector3(), _fl3 = new THREE.Vector3(), _fl4 = new THREE.Vector3(), _fl5 = new THREE.Vector3();
+const SHIP_FL = new Array(8).fill(null); let shipFlT = 0;
+function shipBack(e, o) { if (!e) return o.set(0, 0, 1); if (e.vel.lengthSq() > 1) return o.copy(e.vel).normalize().negate(); e.mesh.getWorldDirection(o); return o.negate(); }
+function assignShipFlares() { // as 8 naves voadoras mais próximas da câmera ganham a estrela do motor (troca só quando a vaga fica livre)
+  const cand = enemies.filter(e => e.alive && !e.dying && e.hostile && e.kind !== 'crawler' && e.kind !== 'buggy' && e.kind !== 'power').sort((a, b) => a.pos.distanceToSquared(camera.position) - b.pos.distanceToSquared(camera.position)).slice(0, 8);
+  for (let k = 0; k < 8; k++) if (SHIP_FL[k] && (!SHIP_FL[k].alive || !cand.includes(SHIP_FL[k]))) SHIP_FL[k] = null;
+  for (const e of cand) if (!SHIP_FL.includes(e)) { const k = SHIP_FL.indexOf(null); if (k >= 0) { SHIP_FL[k] = e; const f = FLARES.find(x => x.ship === k); if (f) f.cur = 0; } }
+}
 function updateFlares() {
   if (FLARES_DIRTY && LAMP_HEADS.length) buildFlares();
+  if ((shipFlT -= 1 / 60) <= 0) { shipFlT = .5; assignShipFlares(); }
   if (!FLARES.length) return;
-  const on = S.flares !== false, tm = performance.now() / 1000;
+  const on = S.flares !== false && G.state === 'play', tm = performance.now() / 1000; // tela inicial: sem estrelas nas luzes
   camera.getWorldDirection(_fl5);
+  const fdt = Math.min(.1, tm - (FLARES.lt || tm)); FLARES.lt = tm;
+  const fade = (f, target) => { f.cur = (f.cur || 0) + (target - (f.cur || 0)) * Math.min(1, fdt * 6); return f.cur; }; // aparece e some em degradê
   for (const f of FLARES) {
     const sp = f.sp;
-    if (!on || !f.alive()) { sp.visible = false; continue; }
+    if (!on || !f.alive()) { if (fade(f, 0) < .01 || !on) { sp.visible = false; f.cur = on ? f.cur : 0; continue; } }
     const p = f.pos(_fl1), toC = _fl4.copy(camera.position).sub(p); const dist = toC.length(); toC.divideScalar(dist || 1);
     // fora da tela ou atrás da câmera
-    if (_fl5.dot(toC) > -.05) { sp.visible = false; continue; }
+    if (_fl5.dot(toC) > -.05) { sp.visible = false; f.cur = 0; continue; }
     let k = 1;
     if (f.dir) { const d = f.dir(_fl2).dot(toC); k = smooth(f.c0, f.c1, d); if (d > f.c0 && f.kMin) k = Math.max(k, f.kMin); }   // só quando a luz aponta para a câmera
+    if (!f.alive()) k = 0;
+    k = fade(f, k);
     if (k < .02) { sp.visible = false; continue; }
     sp.visible = true;
     sp.position.copy(p).addScaledVector(toC, .7);                            // um pouco à frente da lâmpada (não corta no próprio poste)
@@ -630,10 +668,10 @@ function updateFlares() {
     const df = clamp(Math.sqrt(90 / Math.max(dist, 1)), .55, 1.3);
     const s = f.size * S.flareSize * df * (.75 + .25 * k) * tw;
     sp.scale.set(s, s, 1);
-    sp.material.opacity = clamp(k * f.str * S.flareStrength * (.65 + .35 * tw), 0, 1);
+    sp.material.opacity = clamp(k * f.str * S.flareStrength * (.65 + .35 * tw), 0, .7);
     // gira conforme o ângulo de visão da luz (guinada/inclinação relativas) — como um flash de verdade
     const az = Math.atan2(toC.x, toC.z), el = Math.asin(clamp(toC.y, -1, 1));
-    sp.material.rotation = f.rot0 + (az * .9 + el * 1.3) * S.flareSpin;
+    sp.material.rotation = f.rot0 + (az * .9 + el * 1.3 + Math.log(1 + dist) * .45) * S.flareSpin; // gira com o ângulo E a distância de onde é vista
   }
 }
 // feixe de luz volumétrico falso: cone aditivo que some na ponta e nas bordas
@@ -1678,11 +1716,55 @@ function setupCorridors(m) {
 function hostiles() { let n = 0; for (const e of enemies) if (e.alive && !e.dying && e.hostile) n++; return n; }
 // cada inimigo recebe um papel fixo: caçar o jogador ou destruir a base.
 // No Arcade e com a torreta, ~70% priorizam o jogador e ~30% vêm atrás da base (nas outras, metade/metade).
+// ===================== COMANDANTE INIMIGO =====================
+// A cada 5 s decide a estratégia da frota: CERCO À BASE, CAÇA AOS VEÍCULOS ou ATAQUE MISTO, pelo caminho que está
+// mais perto da vitória (base perto do mínimo × veículos com pouca vida), pela ameaça do jogador (abates/min, veículo
+// frágil) e pela memória de partidas anteriores nesta fase. Uma parte da frota muda de papel a cada decisão.
+const EMEM = store.get('ch_enemy_ai', {});
+const ECMD = { t: 0, pBase: .5, mode: '', sum: 0, n: 0 };
+function enemyPrior(m) { const mem = EMEM[m.id]; if (mem && mem.pBase != null) return mem.pBase; const prot = (m.objectives || []).some(o => o.type === 'protect'); return m.arcade || !prot ? .3 : .55; }
+function commanderReset(m) { ECMD.pBase = enemyPrior(m); ECMD.t = 4; ECMD.mode = ''; ECMD.sum = 0; ECMD.n = 0; }
+function fleetHpFrac() { let h = 0, mx = 0; for (const v of vehicles) { mx += v.maxHp; if (v.alive) h += Math.max(0, v.hp); } return mx ? h / mx : 1; }
+function enemyCommander(dt) {
+  const m = G.mission; if (!m || G.state !== 'play') return;
+  ECMD.t -= dt; if (ECMD.t > 0) return; ECMD.t = 5;
+  const prot = (m.objectives || []).find(o => o.type === 'protect');
+  const bi = baseIntegrity(), baseWin = prot ? clamp(1 - (bi - prot.min) / Math.max(.1, 1 - prot.min), 0, 1) : 0;
+  const pHp = player && player.alive ? player.hp / player.maxHp : 0, vehWin = clamp(1 - (pHp * .6 + fleetHpFrac() * .4), 0, 1);
+  const kpm = G.kills / Math.max(.5, G.time / 60);
+  let want = .5 + (baseWin - vehWin) * .9                       // aperta o caminho mais perto de vencer
+    - (kpm > 8 ? .12 : 0)                                        // jogador matando muito: tirar ele de combate
+    - (player && player.cls === 'heli' ? .08 : 0) + (player && player.cls === 'turret' ? .08 : 0) // heli é frágil; torreta é dura
+    + (enemyPrior(m) - .5) * .6;                                 // o que funcionou antes nesta fase
+  if (!prot) want = Math.min(want, .3);
+  if (G.time < 25) want = lerp(want, .5, .5);                    // começo: sondagem mista
+  ECMD.pBase = lerp(ECMD.pBase, clamp(want, .12, .88), .5); ECMD.sum += ECMD.pBase; ECMD.n++;
+  const mode = ECMD.pBase > .62 ? 'cerco' : ECMD.pBase < .38 ? 'caca' : 'misto';
+  if (mode !== ECMD.mode && ECMD.mode) radio(mode === 'cerco' ? 'Inteligência: os Ossari estão concentrando fogo na BASE!' : mode === 'caca' ? 'Inteligência: os Ossari estão caçando NOSSOS VEÍCULOS!' : 'Inteligência: ataque misto — base e veículos.');
+  ECMD.mode = mode;
+  for (const e of enemies) {
+    if (!e.alive || e.dying || !e.hostile || e.diving || Math.random() > .35) continue;
+    const r = e.kind === 'bomber' ? 'base' : Math.random() < ECMD.pBase ? 'base' : 'player';
+    if (r !== e.role) { e.role = r; e.target = pickTarget(e); }
+  }
+}
+function commanderLearn(enemiesWon) { // fim de fase: reforça a estratégia que venceu, afasta a que perdeu
+  const m = G.mission; if (!m || !ECMD.n) return;
+  const used = ECMD.sum / ECMD.n, mem = EMEM[m.id] || { pBase: enemyPrior(m), w: 0, l: 0 };
+  mem.pBase = clamp(lerp(mem.pBase, enemiesWon ? used : 1 - used, .3), .15, .85); mem[enemiesWon ? 'w' : 'l']++;
+  EMEM[m.id] = mem; store.set('ch_enemy_ai', EMEM);
+}
+// caça aos veículos: escolhe entre o jogador e os veículos com IA, preferindo quem está mais fraco
+function huntTarget() {
+  let best = null, bs = -1;
+  for (const v of vehicles) { if (!v.alive) continue; const s = (v === player ? 1.4 : 1) * (1.3 - v.hp / v.maxHp) * Math.random(); if (s > bs) { bs = s; best = v; } }
+  return best || player;
+}
 function pickTarget(e) {
   const alive = buildings.filter(b => b.alive && !b.civil);
-  if (e && !e.role) { const pP = (G.mission && G.mission.arcade) || (player && player.cls === 'turret') ? .7 : .5; e.role = Math.random() < pP ? 'player' : 'base'; }
+  if (e && !e.role) e.role = Math.random() < ECMD.pBase ? 'base' : 'player';
   const wantBase = e && e.role === 'base';
-  if (player && player.alive && (!wantBase || !alive.length)) { const sv = supportVehicle(); return sv && Math.random() < .3 ? sv : player; }
+  if (player && player.alive && (!wantBase || !alive.length)) return huntTarget();
   if (!alive.length) return player;
   // atacantes da base preferem o prédio mais próximo (e de vez em quando outro, para espalhar o dano)
   if (e && Math.random() < .7) { let b0 = null, bd = 1e9; for (const b of alive) { const d = b.pos.distanceTo(e.pos); if (d < bd) { bd = d; b0 = b; } } return b0; }
@@ -4180,6 +4262,7 @@ const ARCADE = { id: 'arcade', title: 'Arcade', arcade: true, objectives: [{ typ
 
 let objectives = [], waveIdx = 0, waveDelay = 0, hintIdx = 0, ringMesh = null;
 function startMission(m, arcadeVeh) {
+  commanderReset(m);
   audioInit(); DYN.acc = DYN.n = DYN.t = 0;
   setTimeout(() => { try { renderer.compile(scene, camera); } catch (e) { } }, 0);
   setTimeout(() => { if (G.state === 'play') warmFx(); }, 120); // depois que céu, névoa e câmera da missão já estão prontos // pré-compila shaders: evita engasgos na 1ª explosão
@@ -4365,7 +4448,7 @@ function onKill(e) {
 }
 function updateMission(dt) {
   const m = G.mission;
-  G.time += dt;
+  G.time += dt; enemyCommander(dt);
   // ondas
   if (m.arcade) {
     if (hostiles() === 0) { waveDelay += dt; if (waveDelay > (G.wave ? 5 : 2)) { waveDelay = 0; arcadeWave(); } }
@@ -4402,7 +4485,7 @@ function updateMission(dt) {
   if (ringMesh) { ringMesh.userData.t.rotation.y += dt * 1.4; }
 }
 function endMission(win) {
-  G.lastWin = !!win; updateSkillProfile();
+  G.lastWin = !!win; updateSkillProfile(); commanderLearn(!win);
   G.state = 'result'; G.bannerFail = false;
   document.exitPointerLock && document.exitPointerLock();
   $('hud').classList.add('hidden'); hideBanner();
@@ -4624,7 +4707,7 @@ function applyGfx() {
   sun.shadow.bias = S.shadowBias; sun.shadow.normalBias = S.shadowNormalBias;
   const c = sun.shadow.camera; c.left = c.bottom = -S.shadowRange; c.right = c.top = S.shadowRange; c.updateProjectionMatrix();
   skyMat.uniforms.top.value.set(S.skyTop); skyMat.uniforms.horizon.value.set(S.skyHorizon); skyMat.uniforms.bottom.value.set(S.skyGround);
-  applySky();
+  applySky(); skyEnvUpdate();
   FIRE.mat.uniforms.bright.value = S.fireBright;
   renderer.toneMapping = TONE[S.toneMap] ?? THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = S.exposure;
   starPass.enabled = S.starFx; starPass.mBright.uniforms.iso.value = S.starIso ?? .55; Object.assign(starPass, { irreg: S.starIrreg ?? 1, extra: S.starExtra, rays: S.starRays, angle: S.starAngle, len: S.starLen, strength: S.starStrength, thr: S.starThr, disp: S.starDisp, spin: S.starSpin, twinkle: S.starTwinkle, center: S.starCenter });
@@ -4771,6 +4854,8 @@ function buildGui() {
   fF.add(S, 'flareSpin', 0, 2, .01).name('Giro com o ângulo');
   fF.add(S, 'flareBoom', 0, 2.5, .01).name('Estrela das explosões');
   fF.add(S, 'plasmaFx').name('Discos de plasma roxo');
+  fF.add(S, 'envInt', 0, 1.5, .01).name('Luz do céu nos objetos (IBL)').onChange(on);
+  fF.add(S, 'camFill', 0, 1.5, .01).name('Luz de preenchimento (câmera)').onChange(on);
   const fS = gui.addFolder('Filtro estrela de tela (antigo)'); fS.close();
   fS.add(S, 'starFx').name('Ligado').onChange(on);
   fS.add(S, 'starIso', .2, 1.2, .01).name('Estrela em explosões (menor = mais)').onChange(on);
@@ -4963,7 +5048,7 @@ function frame() {
   if (running && AIM.on && AIM.speed > 1) simStep(Math.round((AIM.speed - 1) * Math.max(1, dt * 30)));
   if ((G.aiPT = (G.aiPT || 0) + 1) % 20 === 0) renderAiPanel(true);
   if (G.state === 'play' && !G.paused) approachAlerts(dt);
-  updateAiBeams(); updateNextArrow(); updateMarks();
+  updateAiBeams(); updateNextArrow(); updateMarks(); updateCamFill();
   if (G.state === 'play' && player && player.alive && S.gunAssist > 0 && player.def.weapons.some(w => w.kind === 'bullet')) { // cruz fica vermelha e se fecha: rajada vai perseguir
     const on = !!gunAssistTarget(camera.position, 600, player.vel); if (on !== G.magOn) { G.magOn = on; $('cross').classList.toggle('mag', on); } }
   if (running) {
@@ -5016,4 +5101,4 @@ frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); } }
 upgradeTextures();
 if (/[?&]bot=1/.test(location.search)) G.bot = true;
-window.__CH = { DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
+window.__CH = { ECMD, EMEM, DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; } };
