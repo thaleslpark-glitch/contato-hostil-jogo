@@ -2015,6 +2015,8 @@ function spawnEnemy(kind, opt = {}) {
     const r = spawnR(false) * rand(.9, 1); e.pos.set(Math.sin(az) * r, rand(150, 260), Math.cos(az) * r);
     if (kind === 'bomber') e.pos.y = 150;
   }
+  // nasce acima do relevo (longe da base as serras passam de 300 m: antes nasciam dentro do morro e morriam na hora)
+  if (def.air && kind !== 'drone' && kind !== 'power') e.pos.y = Math.max(e.pos.y, heightAt(e.pos.x, e.pos.z) + (kind === 'dropship' ? 140 : kind === 'bomber' ? 100 : 70));
   if (def.air && kind !== 'drone' && kind !== 'power' && kind !== 'dropship') {
     _a.set(-e.pos.x, 0, -e.pos.z).normalize();
     e.vel.copy(_a).multiplyScalar(kind === 'bomber' ? 26 : 75);
@@ -2295,7 +2297,8 @@ function updateEnemy(e, dt) {
         e.cd = .15; e.burst = (e.burst || 0) + 1;
         if (e.burst >= (G.state === 'menu' ? 8 : Math.max(5, Math.round(5 + 3 * h)))) { e.burst = 0; e.cd = G.state === 'menu' ? 1.1 : 1.4 + (1.2 - Math.min(1.2, h)) * 3; }
       }
-      if (dist < 70 || (dist < 160 && ang > 1.2)) {      // passou do alvo: arremete e se afasta
+      const lowT = !tgt.def || !tgt.def.air || tgt.isBuilding; // alvo no chão: arremete mais cedo para não bater
+      if (dist < (lowT ? 130 : 70) || (dist < 160 && ang > 1.2)) {      // passou do alvo: arremete e se afasta
         e.state = 'break'; e.tb = 0; e.burst = 0;
         _a.copy(e.vel).normalize(); _a.y = 0; _a.normalize();
         e.wp = e.pos.clone().addScaledVector(_a, rand(350, 500)).add(_b.set(rand(-220, 220), 0, rand(-220, 220)));
@@ -2310,10 +2313,10 @@ function updateEnemy(e, dt) {
     const cd = e.pos.distanceTo(camera.position); if (cd < 75 && G.time - (e.flyT || -9) > 4) { e.flyT = G.time; sfx('flyby', 1.3, e.pos); }
   } else if (e.kind === 'bomber') {
     if (!e.bt || !e.bt.alive) e.bt = buildings.find(b => b.alive) ? pick(buildings.filter(b => b.alive)) : player;
-    const dest = _d.copy(e.bt.pos); dest.y = 150;
+    const dest = _d.copy(e.bt.pos); dest.y = Math.max(150, heightAt(e.pos.x, e.pos.z) + 90);
     const hd = Math.hypot(e.pos.x - e.bt.pos.x, e.pos.z - e.bt.pos.z);
     if (e.pass) { dest.copy(e.passPt); if (e.pos.distanceTo(e.passPt) < 80) { e.pass = false; e.bt = null; } }
-    else if (hd < 6) { e.pass = true; _a.copy(e.vel).normalize(); e.passPt = e.pos.clone().addScaledVector(_a, 450); e.passPt.y = 150; }
+    else if (hd < 6) { e.pass = true; _a.copy(e.vel).normalize(); e.passPt = e.pos.clone().addScaledVector(_a, 450); e.passPt.y = Math.max(150, heightAt(e.passPt.x, e.passPt.z) + 90); }
     e.cd -= dt * (G.eRate || 1);
     if (!e.pass && hd < 30 && e.cd <= 0) { spawnProjectile({ pos: e.pos.clone().add(_a.set(0, -4, 0)), vel: e.vel.clone().multiplyScalar(.6), owner: 'e', kind: 'bomb', dmg: 170, splash: 18, life: 12, gravity: 1 }); e.cd = .45; sfx('whistle', 1, e.pos); }
     steer(e, dest, .45, 26, dt, ground + 80);
@@ -2460,7 +2463,14 @@ function airCollide(e, ground) {
 function steer(e, dest, turn, speed, dt, minY) {
   _a.copy(e.vel).normalize();
   _b.copy(dest).sub(e.pos).normalize();
-  if (e.pos.y < minY) _b.y = Math.max(_b.y, .45);
+  // piloto olha o relevo à frente (1,2 s e 2,5 s) e arremete antes de bater no morro
+  if (minY > -1e8) {
+    const m = minY - heightAt(e.pos.x, e.pos.z);
+    const la = Math.max(heightAt(e.pos.x + e.vel.x * 1.2, e.pos.z + e.vel.z * 1.2), heightAt(e.pos.x + e.vel.x * 2.5, e.pos.z + e.vel.z * 2.5));
+    minY = Math.max(minY, la + m * .8);
+  }
+  const low = minY - Math.min(e.pos.y, e.pos.y + e.vel.y * 1.2);
+  if (low > 0) { _b.y = Math.max(_b.y, .45 + Math.min(.45, low / 40)); turn *= 1 + Math.min(1, low / 25); }
   const prev = _c.copy(_a);
   _a.lerp(_b, Math.min(1, turn * dt)).normalize();
   e.vel.copy(_a).multiplyScalar(speed);
@@ -2473,6 +2483,14 @@ function steer(e, dest, turn, speed, dt, minY) {
   }
 }
 function removeEnemy(e) { e.alive = false; world && world.remove(e.mesh); const i = enemies.indexOf(e); if (i >= 0) enemies.splice(i, 1); if (G.lock === e) { G.lock = null; G.locked = false; G.lockP = 0; } if (G.autoTgt === e) { G.autoTgt = null; G.autoAim = false; } }
+const BOSS_FLOOR = .3;
+// escudo da matriz ligado = existe nave-matriz viva e alguma escolta (caça/bombardeiro) viva; cacheado por quadro
+function shieldOn() {
+  if (G._shT === G.time) return G._sh; G._shT = G.time; let ds = false, esc = false;
+  for (const o of enemies) { if (!o.alive || o.dying) continue; if (o.kind === 'dropship') ds = true; else if (o.kind === 'fighter' || o.kind === 'bomber') esc = true; if (ds && esc) break; }
+  return (G._sh = ds && esc);
+}
+function bossFloor(e) { return (e.kind === 'dropship' || e.boss) && e.hp <= e.maxHp * BOSS_FLOOR + 1; }
 function damageEnemy(e, dmg, src) {
   if (!e.alive || e.dying) return;
   if (e.kind === 'power') { collectPower(e); return; }
@@ -2480,6 +2498,12 @@ function damageEnemy(e, dmg, src) {
   if (e.kind === 'dropship') {
     let esc = 0; for (const o of enemies) if (o.alive && !o.dying && (o.kind === 'fighter' || o.kind === 'bomber')) esc++;
     if (esc) { dmg *= .15; if (G.time - (G.shieldMsg || -99) > 20) { G.shieldMsg = G.time; radio('A matriz está com escudo! Derrube a escolta (' + esc + ' aeronaves) para desligá-lo.'); } }
+  }
+  // o apoio enfraquece a matriz/chefe, mas não a derruba: até 30% da vida; o resto é com o jogador
+  if ((e.kind === 'dropship' || e.boss) && G.curSrc === 'sup' && player && player.alive) {
+    const fl = e.maxHp * BOSS_FLOOR; if (e.hp - dmg < fl) { dmg = Math.max(0, e.hp - fl);
+      if (!G.bossFloorMsg) { G.bossFloorMsg = true; radio('O apoio deixou a matriz em ' + Math.round(BOSS_FLOOR * 100) + '%. O golpe final é seu!'); } }
+    if (dmg <= 0) return;
   }
   e.lastSrc = G.curSrc; e.lastSrcV = G.curSrcV; if (G.curSrc === 'sup' && G.ai && G.ai[G.curSrcV] && !e.hitBy?.[G.curSrcV + G.time.toFixed(1)]) G.ai[G.curSrcV].hits++; e.hp -= dmg; if (G.curSrc !== 'sup') { G.hits++; if (player && !G.bot) { const vs = vstat(player.kind); vs.hits++; vs.engSum += e.pos.distanceTo(player.pos); vs.engN++; } }
   hitMarker();
@@ -2637,7 +2661,7 @@ function wreckDamage(e, at, extraR = 0, spd = 0) {
   const dmg = (e.def.atk || 30) * WRECK_FRAC + (spd ? impactEnergy(e.def.mass || 5000, Infinity, spd) / J_PER_HP * 1.6 : 0), r = e.def.radius * .8 + 7 + extraR;
   envSplash(at, r, dmg * 1.5);
   if (player && player.alive) { const d = Math.max(0, at.distanceTo(centerOf(player, _f)) - player.radius); if (d < r) damagePlayer(dmg * clamp(1 - d / r, .5, 1)); }
-  G.dmgTag = 'destroco_caindo'; for (const b of buildings) { const d = b.pos.distanceTo(at); if (d < r + b.radius) damageBuilding(b, .5 * dmg * clamp(1 - d / (r + b.radius), .4, 1), at); } G.dmgTag = null;
+  G.dmgTag = 'destroco_caindo'; for (const b of buildings) { const d = b.pos.distanceTo(at); if (d < r + b.radius) damageBuilding(b, .25 * dmg * clamp(1 - d / (r + b.radius), .4, 1), at); } G.dmgTag = null;
 }
 function splashWater(at) {
   for (let i = 0; i < 14; i++) SMOKE.spawn(at.x, region.water, at.z, rand(-3, 3), rand(6, 16), rand(-3, 3), rand(.6, 1.2), 1, 3, .8, .85, .9, .7, .75, .8, .8, .5, 14);
@@ -3762,7 +3786,7 @@ const chase = (cur, tgt, rate, dt) => cur + clamp(tgt - cur, -rate * dt, rate * 
 function anglesTo(from, to) { const dx = to.x - from.x, dy = to.y - from.y, dzz = to.z - from.z; return [Math.atan2(dx, dzz), Math.atan2(dy, Math.hypot(dx, dzz))]; }
 // ponto de interceptação (antecipação) de um alvo para um projétil de velocidade spd saindo de 'from'
 function leadPoint(e, from, spd, shooterVel, out) {
-  out.copy(e.pos);
+  out.copy(e.pos); if (!(spd > 0)) return out; // laser (velocidade 0 = instantâneo): mira direto no alvo
   for (let i = 0; i < 3; i++) { const t = out.distanceTo(from) / spd; out.copy(e.pos).addScaledVector(e.vel, t); if (shooterVel) out.addScaledVector(shooterVel, -t); }
   return out;
 }
@@ -3797,14 +3821,15 @@ function botStep(dt) {
     for (const e of enemies) {
       if (!e.alive || e.dying || !e.hostile) continue;
       const d = e.pos.distanceTo(v.pos); if (d > 1200) continue;
-      let s = d; if (e.kind === 'drone' && e.diving) s *= .3; if (e.kind === 'dropship') s *= .6;
+      let s = d; if (e.kind === 'drone' && e.diving) s *= .3; if (e.kind === 'dropship') s *= shieldOn() ? 2.5 : .6;
+      else if (shieldOn() && (e.kind === 'fighter' || e.kind === 'bomber')) s *= .7;
       if (s < bs) { bs = s; best = e; }
     }
     BOT.tgt = best;
   }
   const e = BOT.tgt, reach = curReach();
   let aimAt = null, fight = false;
-  if (e) { const d = e.pos.distanceTo(v.pos); fight = d < range || !reach; if (fight) aimAt = leadPoint(e, v.pos, w0.speed || 400, v.vel, _bl); }
+  if (e) { const d = e.pos.distanceTo(v.pos); fight = d < range || !reach; if (fight) aimAt = leadPoint(e, v.pos, w0.kind === 'laser' ? 1e6 : (w0.speed || 400), v.vel, _bl); }
   // movimento: rota de marcadores quando não há luta perto
   if (reach && v.cls !== 'turret') {
     const p = reachPoint(reach), dist = Math.hypot(p.x - v.pos.x, p.z - v.pos.z);
@@ -3852,6 +3877,13 @@ function botStep(dt) {
   // mísseis: segura até TRAVAR e solta (alvos grandes ou longe)
   const want = fight && e && (e.kind === 'bomber' || e.kind === 'dropship' || e.kind === 'fighter' || e.pos.distanceTo(v.pos) > 300);
   if (want && !G.locked && err < 6 * DEG) mouse.b2 = true; else if (G.locked && mouse.b2) mouse.b2 = false; else if (!want) mouse.b2 = false;
+  // disco: a onda de choque fere a própria base — só longe dos prédios e com 2+ inimigos dentro do raio
+  if (v.kind === 'saucer') {
+    const w2 = v.def.weapons[1], R0 = (w2 && w2.radius) || 75; let ne = 0;
+    const nearB = buildings.some(b => b.alive && Math.hypot(b.pos.x - v.pos.x, b.pos.z - v.pos.z) < R0 + b.radius + 10);
+    for (const q of enemies) if (q.alive && !q.dying && q.hostile && q.pos.distanceTo(v.pos) < R0) ne++;
+    mouse.b2 = !nearB && ne >= 2;
+  }
 }
 // ============================================================ MODO IA (testes): botão na tela de jogo
 // Liga a IA pilotando o seu veículo + todos os outros veículos da fase. "Meta de abates" escolhe quantos % dos inimigos
@@ -4177,12 +4209,16 @@ const AI_EFF = { turret: 1, tank: .6, heli: .55 }; // a torreta é a melhor defe
 // apoio entra em ação só quando o jogador precisa: tanques com o jogador a 70% de vida, helicópteros a 50%.
 // Uma vez acionado, fica ativo até o fim da missão. Torres (fixas) defendem sempre.
 const SUP_AT = { tank: .7, heli: .5 };
+const SUP_BASE = { tank: .65, heli: .5 };
 function supportOn(v) { const c = v.cls; return SUP_AT[c] === undefined || !!(G.supOn && G.supOn[c]); }
 function supportGate() {
   if (!player || G.state !== 'play') return; G.supOn ||= {};
-  const f = player.hp / player.maxHp;
-  for (const c in SUP_AT) if (!G.supOn[c] && f <= SUP_AT[c] && vehicles.some(v => v !== player && v.alive && v.cls === c)) {
-    G.supOn[c] = true; radio(c === 'tank' ? 'Blindagem em ' + Math.round(f * 100) + '%: tanque de apoio entrando em combate!' : 'Blindagem em ' + Math.round(f * 100) + '%: helicóptero de apoio decolando!'); sfx('beep', .7); }
+  const f = player.hp / player.maxHp, bi = baseIntegrity();
+  for (const c in SUP_AT) if (!G.supOn[c] && vehicles.some(v => v !== player && v.alive && v.cls === c)) {
+    // entra quando a SUA blindagem cai (tanque 70%, heli 50%) ou quando a BASE está em perigo (tanque 65%, heli 50%)
+    const byHp = f <= SUP_AT[c], byBase = bi <= SUP_BASE[c]; if (!byHp && !byBase) continue;
+    G.supOn[c] = true; const who = c === 'tank' ? 'tanque de apoio entrando em combate!' : 'helicóptero de apoio decolando!';
+    radio((byHp ? 'Blindagem em ' + Math.round(f * 100) + '%: ' : 'Base em ' + Math.round(bi * 100) + '%: ') + who); sfx('beep', .7); }
 }
 function aiVehicles() {
   const m = G.mission; if (!m) return [];
@@ -4229,7 +4265,8 @@ function supportStep(v, dt) {
       let sc = d / R0; if (e.kind === 'drone' && e.diving) sc -= 1; if (e.kind === 'bomber') sc -= .3; if (e === s.tgt) sc -= .15;
       const dBase = Math.hypot(e.pos.x, e.pos.z);
       if (dBase < 170) sc -= .8 * (1 - dBase / 170) + .3; // DEFESA DA BASE primeiro: quem está chegando nos prédios
-      if (objT) sc -= .2; // objetivo da fase (nave-matriz): alvo quando a base não está sendo atacada de perto
+      if (objT) { if (bossFloor(e)) continue; sc += shieldOn() ? .6 : -.2; } // matriz com escudo: primeiro a escolta
+      else if (shieldOn() && (e.kind === 'fighter' || e.kind === 'bomber')) sc -= .3; // objetivo da fase (nave-matriz): alvo até o apoio deixá-la no limite (o golpe final é do jogador)
       if (sc < bs) { bs = sc; best = e; }
     }
     s.tgt = best;
@@ -4381,7 +4418,7 @@ function supFire(v, wi, tgt) {
 const J_PER_HP = 100000;
 const _nC = new THREE.Vector3();
 function impactEnergy(mA, mB, vn) { const mu = !isFinite(mA) ? mB : !isFinite(mB) ? mA : mA * mB / (mA + mB); return .5 * mu * vn * vn; }
-function hurtEnemy(e, d) { if (!e.alive || e.dying || d <= 0) return; e.hp -= d; if (e.hp <= 0) killEnemy(e); }
+function hurtEnemy(e, d) { if (!e.alive || e.dying || d <= 0) return; e.hp -= d; if (e.hp <= 0) { if (G.dbgDeath) e.deathBy = (new Error().stack.split('\n')[2] || '').replace(/.*main\.js[^:]*:(\d+).*/, 'linha $1'); killEnemy(e); } }
 function hurtVehicle(v, d) { if (d <= 0) return; d *= v.def.armor ?? 1; /* blindagem absorve parte do choque */ if (v === player) damagePlayer(d); else if (v.alive) { v.hp -= d; if (v.hp <= 0) { v.alive = false; v.hp = 0; explode(v.pos, 3, { debris: true }); wreckVehicle(v); } } }
 function collisionFx(at, E, n) {
   const s = clamp(Math.log10(E + 1) - 4.6, .25, 4);
@@ -4945,14 +4982,14 @@ const MISSIONS = [
       { at: 70, spawn: { bomber: 3, fighter: 5 }, msg: 'Bombardeiros a caminho!' }, { at: 110, spawn: { fighter: 7, buggy: 5 } }, { at: 150, spawn: { fighter: 7, bomber: 3, crawler: 4 } }],
     hints: [{ t: 2, txt: 'O escudo da matriz só cai quando a escolta aérea é derrubada.' }] },
   // fases 11+: os três veículos; 1/2/3 trocam na hora (de qualquer lugar), Tab mostra o painel. A torreta fica com a IA quando você não está nela.
-  { id: 't11', title: 'Três Frentes', vehicles: ['heli', 'turret', 'tank'], support: 'turret', remote: true, preset: 'Savana em faixas', heat: .85, dirs: 3, airDirs: 3,
+  { id: 't11', title: 'Três Frentes', vehicles: ['heli', 'turret', 'tank'], support: 'turret', remote: true, preset: 'Savana em faixas', heat: .85, dirs: 3, airDirs: 3, waveMul: 1.15,
     brief: 'Comando total: Harpia, Tupã e Jaguar estão com você. Troque entre eles com 1, 2 e 3 (Tab mostra o painel). O veículo que você não pilota fica estacionado; a torreta continua atirando sozinha.',
     objectives: [{ type: 'waves', label: 'Vença as três frentes' }, { type: 'protect', min: .33, label: 'Mantenha a base acima de 33%' }],
     waves: [{ at: 4, spawn: { bomber: 3, fighter: 10, crawler: 7, buggy: 7 }, msg: 'Ar e terra ao mesmo tempo! Escolha o veículo certo (1/2/3).' },
       { at: 'clear', delay: 5, spawn: { fighter: 14, drone: { n: 14, far: true }, buggy: 8 }, msg: 'Enxame no céu, Saqueadores na estrada!' },
       { at: 'clear', delay: 5, spawn: { bomber: 7, fighter: 10, crawler: 10, buggy: 7 }, armored: true, msg: 'Ofensiva blindada em três frentes!' }],
     hints: [{ t: 2, txt: '1 = Helicóptero, 2 = Torreta, 3 = Tanque. Tab abre o painel com vida e controles de cada um.' }] },
-  { id: 't12', title: 'Contra-ataque', vehicles: ['heli', 'turret', 'tank'], support: 'turret', remote: true, preset: 'Invasão violeta', heat: .9, bossHp: 1.3, dirs: 3, airDirs: 3,
+  { id: 't12', title: 'Contra-ataque', vehicles: ['heli', 'turret', 'tank'], support: 'turret', remote: true, waveMul: 1, preset: 'Invasão violeta', heat: .9, bossHp: 1.3, dirs: 3, airDirs: 3,
     brief: 'Duas naves-matriz e tudo o que os Ossari têm. É a defesa final da Pico-7.',
     objectives: [{ type: 'kill', what: 'dropship', n: 2, label: 'Destrua as duas naves-matriz' }, { type: 'protect', min: .25, label: 'Mantenha a base acima de 25%' }],
     waves: [{ at: 3, spawn: { dropship: 2, fighter: 10 }, msg: 'Duas matrizes entrando na atmosfera!' },
@@ -4974,12 +5011,12 @@ const MISSIONS = [
       { at: 'clear', delay: 5, spawn: { buggy: 10, crawler: 7, fighter: 6 } },
       { at: 'clear', delay: 5, spawn: { crawler: 10, buggy: 9, bomber: 2 }, armored: true }],
     hints: [{ t: 2, txt: 'Sucuri: solte W antes da curva e deixe deslizar. Ele passa sobre a água.' }] },
-  { id: 't15', title: 'O Disco', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Invasão violeta', heat: .85, bossHp: 1.2, dirs: 3, airDirs: 3,
+  { id: 't15', title: 'O Disco', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, waveMul: 1, preset: 'Invasão violeta', heat: .85, bossHp: 1, dirs: 3, airDirs: 3,
     brief: 'Um disco Ossari intacto, com laser e onda de choque. A onda arrasa tudo em 75 m, inclusive os NOSSOS veículos e prédios: dispare longe da base. Tecla 7 = disco.',
-    objectives: [{ type: 'kill', what: 'dropship', n: 2, label: 'Destrua as duas naves-matriz' }, { type: 'protect', min: .3, label: 'Mantenha a base acima de 30%' }],
+    objectives: [{ type: 'kill', what: 'dropship', n: 2, label: 'Destrua as duas naves-matriz' }, { type: 'protect', min: .25, label: 'Mantenha a base acima de 25%' }],
     waves: [{ at: 3, spawn: { dropship: 2, fighter: 10 }, msg: 'Duas matrizes! O disco está pronto (7).' },
-      { at: 30, spawn: { crawler: 9, buggy: 9, drone: { n: 10, far: true } } }, { at: 65, spawn: { bomber: 6, fighter: 10 } },
-      { at: 100, spawn: { fighter: 14, buggy: 8, crawler: 6 } }, { at: 140, spawn: { bomber: 6, fighter: 12, drone: { n: 12, far: true } } }],
+      { at: 30, spawn: { crawler: 9, buggy: 9, drone: { n: 10, far: true } } }, { at: 75, spawn: { bomber: 6, fighter: 10 } },
+      { at: 115, spawn: { fighter: 14, buggy: 8, crawler: 6 } }, { at: 160, spawn: { bomber: 4, fighter: 10, drone: { n: 12, far: true } } }],
     hints: [{ t: 2, txt: 'Disco: clique esquerdo = laser instantâneo. Direito = onda de choque (2 cargas, 14 s para recarregar).' }] },
   // ===== CAMPANHA 2 · Treinamento Antidrone 2026 =====
   // Escola de guerra eletrônica: o recruta passa por módulos curtos, como num curso militar (tiro básico → alvo móvel →
@@ -5051,7 +5088,7 @@ function startMission(m, arcadeVeh) {
   setupRing();
   lockPointer();
   showGuide(player.kind);
-  resetResources(); hideBanner(); clearRepairs(); G.techs = 1; G.supOn = {}; G.coverBase = undefined; G.waveRot = 0; G.wavePincer = false; G.waveGround = undefined; // começa com 1 técnico
+  resetResources(); hideBanner(); clearRepairs(); G.techs = 1; G.supOn = {}; G.failReason = ''; G.bossFloorMsg = false; G.coverBase = undefined; G.waveRot = 0; G.wavePincer = false; G.waveGround = undefined; // começa com 1 técnico
   loadInfantry().then(() => { for (const u of INF.units) world.remove(u.m); INF.units.length = 0; if (G.state === 'play') spawnInfantry(3); });
   preloadMission();
 }
@@ -5162,7 +5199,7 @@ function clearEntities() {
 function spawnWave(w) {
   // cada onda vem de um ângulo diferente (às vezes em pinça, por dois lados) e, nas missões, com ~35% mais inimigos
   G.waveRot = rand(-85, 85); G.wavePincer = Math.random() < .35; G.waveGround = pick(G.groundDirs || [region.spawnAz]);
-  const mul = G.mission && !G.mission.arcade ? 1.35 : 1, cnt = n => Math.max(n ? 1 : 0, Math.round(n * mul));
+  const mul = G.mission && !G.mission.arcade ? (G.mission.waveMul || 1.35) : 1, cnt = n => Math.max(n ? 1 : 0, Math.round(n * mul));
   for (const [k, n] of Object.entries(w.spawn)) {
     if (k === 'drone') for (let i = 0; i < cnt(n.n); i++) spawnEnemy('drone', n);
     else if (k === 'dropship' || k === 'boss') for (let i = 0; i < n; i++) spawnEnemy(k);
