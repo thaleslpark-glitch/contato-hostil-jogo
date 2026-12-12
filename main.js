@@ -168,6 +168,11 @@ const _sd = new THREE.Vector3();
 const starPass = new StarPass();
 composer.addPass(starPass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.6, 0.45, 0.9);
+// pontos muito brilhantes viravam um QUADRADO no bloom (o desfoque separável é cortado num raio fixo):
+// comprime o brilho que entra no bloom (compressão suave, sem teto duro) — a luz continua forte, o borrão fica redondo
+{ const hp = bloom.materialHighPassFilter; hp.fragmentShader = hp.fragmentShader.replace(/gl_FragColor = mix\( outputColor, texel, alpha \);/,
+    'gl_FragColor = mix( outputColor, texel, alpha ); { float m = max(max(gl_FragColor.r, gl_FragColor.g), gl_FragColor.b); gl_FragColor.rgb *= 1.6 / (1.6 + max(m - 1.0, 0.0) * 1.4); }'); hp.needsUpdate = true;
+  if (!/1\.6 \/ \(1\.6/.test(hp.fragmentShader)) console.warn('bloom: compressão não aplicada'); }
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 // filtro final: tonalidade principal do cenário + visual de placa 3D antiga
@@ -586,7 +591,7 @@ function starSprite(color, size, x = 0, y = 0, z = 0) {
   const key = typeof color === 'string' ? color : '#' + new THREE.Color(color).getHexString();
   let m = STAR_MATS.get(key);
   if (!m) { m = new THREE.SpriteMaterial({ map: TEX.star, color: new THREE.Color(color), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true }); m.userData.shared = true; STAR_MATS.set(key, m); }
-  const sp = new THREE.Sprite(m); sp.position.set(x, y, z); sp.scale.set(size, size, 1); sp.userData.star = true; return sp;
+  const sp = new THREE.Sprite(m); sp.position.set(x, y, z); sp.scale.set(size, size, 1); sp.userData.star = true; sp.layers.set(1); return sp; // camada 1: fora do GTAO (senão vira quadrado)
 }
 const COLOR_HALOS = [], LAMPS = [], VEH_LIGHTS = [], LAMP_HEADS = [];
 // ============================================================ estrelas das luzes (lens flare em estrela, uma por fonte)
@@ -632,7 +637,7 @@ function buildFlares() {
   COLOR_LIGHTS.forEach((l, i) => addFlare({ color: '#' + l.color.getHexString(), live: l, pos: o => o.copy(l.position), dir: null, alive: () => !l.userData.dead && l.intensity > 0, size: .12, str: .5 }));
   for (let k = 0; k < 8; k++) addFlare({ color: '#cfa8ff', ship: k, pos: o => { const e = SHIP_FL[k]; return o.copy(e.pos).addScaledVector(shipBack(e, _fl3), e.radius * .8); },
     dir: o => shipBack(SHIP_FL[k], o), alive: () => { const e = SHIP_FL[k]; return !!e && e.alive && !e.dying; },
-    c0: Math.cos(26 * DEG), c1: Math.cos(9 * DEG), size: .08, str: .55 });   // só de trás, dentro de ~25°
+    c0: Math.cos(40 * DEG), c1: Math.cos(14 * DEG), size: .13, str: 1.3 });   // só de trás (cone de ~40°)
   for (const h of VEH_LIGHTS) addFlare({ color: '#fff2dc', live: h.L, pos: o => h.L.getWorldPosition(o), dir: o => { h.L.target.getWorldPosition(_fl2); return o.copy(_fl2).sub(h.L.getWorldPosition(_fl3)).normalize(); }, c0: Math.cos(Math.min(2.4, h.L.angle * 4)), c1: Math.cos(h.L.angle * 1.3), kMin: .1, alive: () => !h.dead && h.L.intensity > 0 && h.v !== player, size: h.kind === 'tower' ? .24 : .12 }); // as do próprio veículo não (ficariam coladas na câmera)
 }
 const _fl1 = new THREE.Vector3(), _fl2 = new THREE.Vector3(), _fl3 = new THREE.Vector3(), _fl4 = new THREE.Vector3(), _fl5 = new THREE.Vector3();
@@ -647,12 +652,13 @@ function updateFlares() {
   if (FLARES_DIRTY && LAMP_HEADS.length) buildFlares();
   if ((shipFlT -= 1 / 60) <= 0) { shipFlT = .5; assignShipFlares(); }
   if (!FLARES.length) return;
-  const on = S.flares !== false && G.state === 'play', tm = performance.now() / 1000; // tela inicial: sem estrelas nas luzes
+  const on = S.flares !== false, inMenu = G.state !== 'play', tm = performance.now() / 1000; // tela inicial: sem estrelas nas luzes
   camera.getWorldDirection(_fl5);
   const fdt = Math.min(.1, tm - (FLARES.lt || tm)); FLARES.lt = tm;
   const fade = (f, target) => { f.cur = (f.cur || 0) + (target - (f.cur || 0)) * Math.min(1, fdt * 6); return f.cur; }; // aparece e some em degradê
   for (const f of FLARES) {
     const sp = f.sp;
+    if (inMenu && f.ship == null) { sp.visible = false; f.cur = 0; continue; } // tela inicial: só as naves têm estrela
     if (!on || !f.alive()) { if (fade(f, 0) < .01 || !on) { sp.visible = false; f.cur = on ? f.cur : 0; continue; } }
     const p = f.pos(_fl1), toC = _fl4.copy(camera.position).sub(p); const dist = toC.length(); toC.divideScalar(dist || 1);
     // fora da tela ou atrás da câmera
@@ -2336,11 +2342,11 @@ const BOOM_POOL = [];
 function boomStar(at, size, load) {
   if (!(S.flareBoom > 0) || load > 6) return;
   const sp = BOOM_POOL.pop() || new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, sizeAttenuation: false, fog: false }));
-  sp.material.map = FLARE_TEX[Math.floor(Math.random() * FLARE_TEX.length)]; sp.material.color.set('#ffd9a0').multiplyScalar(3.2);
-  sp.material.rotation = Math.random() * TAU; sp.renderOrder = 6; sp.position.copy(at); scene.add(sp);
-  const dist = Math.max(8, at.distanceTo(camera.position)), base = clamp(.16 * Math.sqrt(size) * Math.sqrt(160 / dist), .08, .6) * S.flareBoom, r0 = sp.material.rotation, spin = (Math.random() - .5) * .8;
-  fx.push({ t: 0, dur: .45, update(k) { // pico rápido, raios esticam e somem enquanto a bola de fogo assume
-    const a = k < .12 ? k / .12 : Math.pow(1 - (k - .12) / .88, 1.8), s = base * (.7 + k * .9);
+  sp.material.map = FLARE_TEX[Math.floor(Math.random() * FLARE_TEX.length)]; sp.material.color.set('#ffd9a0').multiplyScalar(5.5);
+  sp.material.rotation = Math.random() * TAU; sp.renderOrder = 6; sp.layers.set(1); sp.position.copy(at); scene.add(sp);
+  const dist = Math.max(8, at.distanceTo(camera.position)), base = clamp(.24 * Math.sqrt(size) * Math.sqrt(160 / dist), .12, .75) * S.flareBoom, r0 = sp.material.rotation, spin = (Math.random() - .5) * .8;
+  fx.push({ t: 0, dur: .65, update(k) { // pico rápido, raios esticam e somem enquanto a bola de fogo assume
+    const a = k < .1 ? smooth(0, 1, k / .1) : Math.pow(1 - (k - .1) / .9, 1.5), s = base * (.7 + k * .9); // entra e sai em degradê
     sp.scale.set(s, s, 1); sp.material.opacity = a; sp.material.rotation = r0 + k * spin; },
     end() { scene.remove(sp); BOOM_POOL.push(sp); } });
 }
