@@ -45,7 +45,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 // placas no Windows (ANGLE/D3D11) aceitam só 16 texturas por shader: as sombras precisam caber nesse orçamento
 const GL_UNITS = renderer.getContext().getParameter(renderer.getContext().MAX_TEXTURE_IMAGE_UNITS) || 16;
-const SHADOW_BUDGET = Math.max(2, Math.min(10, GL_UNITS - 9));
+const SHADOW_BUDGET = Math.max(2, Math.min(8, GL_UNITS - 11)); // folga p/ terreno (várias texturas) + materiais com 4 mapas: passar de 16 travava o jogo recompilando shaders
 let shaderFailed = false;
 renderer.debug.onShaderError = (gl, program, vs, fs) => {
   console.error('Shader falhou:', gl.getProgramInfoLog(program), gl.getShaderInfoLog(fs));
@@ -168,7 +168,7 @@ const _sd = new THREE.Vector3();
 const starPass = new StarPass();
 composer.addPass(starPass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.6, 0.45, 0.9);
-bloom.compositeMaterial.uniforms.bloomFactors.value = [1.0, .85, .55, .16, .03]; // mips baixos quase sem peso: borrão redondo, não quadrado
+bloom.compositeMaterial.uniforms.bloomFactors.value = [1.0, .85, .5, .06, 0]; // mips baixos quase sem peso: borrão redondo, não quadrado
 // pontos muito brilhantes viravam um QUADRADO no bloom (o desfoque separável é cortado num raio fixo):
 // comprime o brilho que entra no bloom (compressão suave, sem teto duro) — a luz continua forte, o borrão fica redondo
 { const hp = bloom.materialHighPassFilter; hp.fragmentShader = hp.fragmentShader.replace(/gl_FragColor = mix\( outputColor, texel, alpha \);/,
@@ -225,8 +225,8 @@ for (let i = 0; i < 10; i++) {
 const DEFAULT_GFX = {
   preset: 'Meio-dia', missionLighting: true, autoQ: true, photo: null, pbr: true, clouds: .75, groundK: 1.9,
   tint: '#ffffff', tintAmt: 0, saturation: 1.0, contrast: 1.0, brightness: 0, posterize: 0, dither: .6, vignette: .35, scanlines: 0, pixelated: false,
-  cl1: '#ff3cc8', cl2: '#38e0ff', cl3: '#6cff4a', cl4: '#ff8a1e', colorLights: true, colorLightInt: 0, haloSize: 120, haloStrength: .7,
-  colorShadows: true, lampInt: 90, lampShadows: false,
+  cl1: '#ff3cc8', cl2: '#38e0ff', cl3: '#6cff4a', cl4: '#ff8a1e', colorLights: true, colorLightInt: 260, haloSize: 120, haloStrength: .7,
+  colorShadows: false, lampInt: 45, lampShadows: false,
   headlights: true, headInt: 1800, headShadows: true, towerLight: true, towerInt: 14000, towerShadows: true, beams: .3, ao: false, aoStrength: 1, aoRadius: 6, shadowDark: .45, contactShadows: .75,
   baseColor: '#9fb4d8', baseInt: 0.35, skyLight: '#bcd7ff', groundLight: '#5a4a35', hemiInt: 0.9,
   sunColor: '#fff0d8', sunInt: 3.0, sunAz: 140, sunEl: 50,
@@ -285,7 +285,8 @@ const PRESETS = {
 const KEEP_KEYS = ['envInt', 'camFill', 'starIso', 'starIrreg', 'plasmaFx', 'allyMarks', 'nextArrow', 'gunAssist', 'gunSeek', 'flareBoom', 'turretEdge', 'edgeBand', 'edgeSpeed', 'flares', 'flareSize', 'flareStrength', 'flareTwinkle', 'flareSpin', 'starExtra', 'starSpin', 'starTwinkle', 'starCenter', 'starFx', 'starRays', 'starAngle', 'starLen', 'starStrength', 'starThr', 'starDisp', 'particles', 'sens', 'invertY', 'missionLighting', 'shadows', 'searchShadow', 'ctrl', 'aimAssist', 'padSens', 'wheelSens', 'ownFx', 'heliCam', 'mouseMode', 'cursorTurn', 'pbr', 'autoQ', 'groundK'];
 const easy = () => S.ctrl !== 'Clássico';
 const S = Object.assign({}, DEFAULT_GFX, PRESETS['Noite Ossari (retrô)'], { preset: 'Noite Ossari (retrô)' }, store.get('ch_gfx8', {}));
-if (!store.get('ch_light7')) { S.colorShadows = true; store.set('ch_light7', 1); }
+if (!store.get('ch_light9')) { S.colorShadows = false; store.set('ch_light9', 1); }
+if (!store.get('ch_light8')) { S.colorLights = true; if (!(S.colorLightInt >= 150)) S.colorLightInt = 260; if (S.lampInt > 50) S.lampInt = 45; store.set('ch_light8', 1); } // base escura, iluminada pelas cores
 if (!store.get('ch_starv6')) { Object.assign(S, { starFx: false, flares: true, flareSize: .95, flareStrength: .6 }); store.set('ch_starv6', 1); } // estrelas direcionais por luz (filtro de tela desligado)
 
 // céu
@@ -366,17 +367,37 @@ function waterMat() {
   const m = new THREE.MeshStandardMaterial({ color: '#0b1f29', roughness: .16, metalness: 0, transparent: true, opacity: .9, depthWrite: true });
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, WATER_U);
-    sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    // ondas de Gerstner (trocoidais): os pontos andam em círculo, formando cristas finas e vales largos; normal analítica
+    sh.vertexShader = 'varying vec3 vWPos; uniform float uTime;\n' +
+      'void gerst(vec2 d, float L, float A, float Q, vec2 p, inout vec3 o, inout vec3 n) { float k = 6.2832 / L, c = sqrt(9.8 / k), f = k * (dot(d, p) - c * uTime);' +
+      ' o.xy += d * Q * A * cos(f); o.z += A * sin(f); n.xy -= d * k * A * cos(f); n.z -= Q * k * A * sin(f); }\n' +
+      sh.vertexShader.replace('#include <beginnormal_vertex>', `vec3 gO = vec3(0.0), gN = vec3(0.0, 0.0, 1.0); vec2 gp = position.xy;
+        gerst(normalize(vec2(1.0, .3)), 58.0, .32, .55, gp, gO, gN);
+        gerst(normalize(vec2(-.4, 1.0)), 31.0, .18, .6, gp, gO, gN);
+        gerst(normalize(vec2(.8, -.7)), 17.0, .10, .6, gp, gO, gN);
+        gerst(normalize(vec2(-.9, -.3)), 9.0, .05, .5, gp, gO, gN);
+        vec3 objectNormal = normalize(gN);
+        #ifdef USE_TANGENT
+        vec3 objectTangent = vec3(tangent.xyz);
+        #endif`).replace('#include <begin_vertex>', 'vec3 transformed = vec3(position) + gO;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\n vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = 'varying vec3 vWPos; uniform vec3 uTop, uHor, uSun, uSunDir; uniform float uTime;\n' + sh.fragmentShader.replace('#include <fog_fragment>', `
       vec3 Vw = normalize(cameraPosition - vWPos);
       vec2 q = vWPos.xz * 0.06; float tt = uTime;
-      vec3 Nw = normalize(vec3(sin(q.x * 3.1 + tt * 1.3) * .045 + sin(q.y * 5.3 - tt * 1.7) * .025 + sin((q.x + q.y) * 9.0 + tt * 2.3) * .012, 1.0,
-                               cos(q.y * 2.7 + tt * 1.1) * .045 + cos(q.x * 4.9 + tt * .9) * .025 + cos((q.x - q.y) * 8.0 - tt * 2.0) * .012));
+      // normal = onda grande (normal geométrica de Gerstner, já em 'normal' no espaço da câmera) + ondulações pequenas em várias escalas/direções
+      vec3 Ng = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+      vec2 dn = vec2(0.0); float amp = .05, fq = 1.0;
+      for (int i = 0; i < 5; i++) { float a = float(i) * 2.399; vec2 dir = vec2(cos(a), sin(a));
+        float ph = dot(q * fq * 3.0, dir) + tt * (1.1 + float(i) * .35);
+        dn += dir * cos(ph) * amp; amp *= .62; fq *= 1.85; }
+      float far0 = smoothstep(40.0, 500.0, length(cameraPosition - vWPos));
+      vec3 Nw = normalize(Ng + vec3(dn.x, 0.0, dn.y) * (1.0 - far0 * .7));
       float fr = clamp(0.03 + 0.97 * pow(1.0 - max(dot(Nw, Vw), 0.0), 5.0), 0.0, 1.0);
       vec3 Rw = reflect(-Vw, Nw);
       // reflexo rasante = horizonte (o que se vê logo acima da linha do horizonte); só sobe ao zênite com reflexo bem inclinado
       vec3 skyR = mix(uHor, uTop, smoothstep(0.12, 0.7, Rw.y));
-      float sp = pow(max(dot(Rw, uSunDir), 0.0), 350.0);
+      float sd = max(dot(Rw, uSunDir), 0.0);
+      float sp = pow(sd, 350.0) + pow(sd, 40.0) * .12 + step(.9985, sd) * 1.5; // ponto do sol + faixa larga + cintilação
       // mantém o que a luz do jogo produziu (reflexos de lâmpadas, explosões, faróis) e soma o céu refletido
       gl_FragColor.rgb = gl_FragColor.rgb * (1.0 - fr * 0.35) + skyR * fr * 0.95 + uSun * sp * 5.0;
       gl_FragColor.a = mix(gl_FragColor.a, 1.0, fr);
@@ -402,6 +423,7 @@ function applySky() {
   GROUND_K.value = S.groundK ?? 1.9;
   // água reflete o céu atual (faixas: zênite e horizonte; foto: cor da neblina/horizonte)
   WATER_U.uTop.value.set(st[2]); WATER_U.uHor.value.set(S.photo ? S.fogColor : st[5]);
+  if (S.photo) WATER_U.uTop.value.lerp(_ca.set(S.fogColor), .65); // céu de foto: o zênite das faixas não bate com a foto e deixava a água azul demais
   { _ca.set(fogCol); if (_ca.r + _ca.g + _ca.b > WATER_U.uHor.value.r + WATER_U.uHor.value.g + WATER_U.uHor.value.b) WATER_U.uHor.value.lerp(_ca, .6); }
   if (S.photo) WATER_U.uTop.value.set(S.skyLight);
   WATER_U.uSun.value.set(S.sunColor).multiplyScalar(Math.min(2, S.sunInt / 3) * (S.sunEl > 0 ? 1 : 0));
@@ -574,6 +596,69 @@ const M = {
   beam: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 1.2, .2), transparent: true, opacity: .18, depthWrite: false, blending: THREE.AdditiveBlending }),
   shock: new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2, 1), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
 };
+// ===================== RIQUEZA VISUAL: painéis sci-fi (cor + relevo + aspereza + frisos de luz) =====================
+// Tudo desenhado em canvas (sem arquivos externos). Um "mapa de altura" gera o mapa de normais, então as juntas
+// dos painéis, rebites e chanfros reagem à luz de verdade (inclusive às luzes coloridas da base e ao farol).
+function panelSet(seed, o) {
+  let s0 = seed * 9301 + 49297; const rnd = () => ((s0 = (s0 * 9301 + 49297) % 233280) / 233280);
+  const N = 512, mk = () => { const c = document.createElement('canvas'); c.width = c.height = N; return [c, c.getContext('2d')]; };
+  const [cc, gc] = mk(), [ch, gh] = mk(), [cr, gr] = mk(), [ce, ge] = mk();
+  // base: ruído fino + manchas
+  const img = gc.createImageData(N, N); for (let k = 0; k < img.data.length; k += 4) { const v = o.base + (rnd() - .5) * o.noise; img.data[k] = v * o.tint[0]; img.data[k + 1] = v * o.tint[1]; img.data[k + 2] = v * o.tint[2]; img.data[k + 3] = 255; } gc.putImageData(img, 0, 0);
+  gh.fillStyle = '#808080'; gh.fillRect(0, 0, N, N); gr.fillStyle = `rgb(${o.rough},${o.rough},${o.rough})`; gr.fillRect(0, 0, N, N); ge.fillStyle = '#000'; ge.fillRect(0, 0, N, N);
+  // painéis: divisão recursiva em retângulos de tamanhos variados
+  const rects = []; const split = (x, y, w, h, d) => { if (d > 3 || (w < 90 && h < 90) || (d > 1 && rnd() < .3)) { rects.push([x, y, w, h]); return; }
+    if (w > h ? rnd() < .8 : rnd() < .2) { const c = Math.round(w * (.3 + rnd() * .4)); split(x, y, c, h, d + 1); split(x + c, y, w - c, h, d + 1); }
+    else { const c = Math.round(h * (.3 + rnd() * .4)); split(x, y, w, c, d + 1); split(x, y + c, w, h - c, d + 1); } };
+  split(0, 0, N, N, 0);
+  for (const [x, y, w, h] of rects) {
+    const sh = (rnd() - .5) * o.panelVar; // cada painel com tom e aspereza próprios
+    gc.fillStyle = sh > 0 ? `rgba(255,255,255,${sh})` : `rgba(0,0,0,${-sh})`; gc.fillRect(x + 2, y + 2, w - 4, h - 4);
+    const rr = clamp(o.rough + (rnd() - .5) * 60, 20, 250); gr.fillStyle = `rgb(${rr},${rr},${rr})`; gr.fillRect(x + 2, y + 2, w - 4, h - 4);
+    // chanfro: borda levemente mais alta, junta funda
+    gh.fillStyle = '#9a9a9a'; gh.fillRect(x + 3, y + 3, w - 6, h - 6); gh.fillStyle = '#8c8c8c'; gh.fillRect(x + 7, y + 7, w - 14, h - 14);
+    gc.strokeStyle = 'rgba(0,0,0,.55)'; gc.lineWidth = 2.5; gc.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+    // rebites nos cantos
+    if (rnd() < o.rivets) for (const [rx, ry] of [[x + 9, y + 9], [x + w - 9, y + 9], [x + 9, y + h - 9], [x + w - 9, y + h - 9]]) {
+      gh.fillStyle = '#c8c8c8'; gh.beginPath(); gh.arc(rx, ry, 2.6, 0, TAU); gh.fill(); gc.fillStyle = 'rgba(255,255,255,.25)'; gc.beginPath(); gc.arc(rx, ry, 2.2, 0, TAU); gc.fill(); }
+    // grade de ventilação / detalhe
+    if (rnd() < o.vents && w > 70 && h > 40) { const vx = x + w * .2, vy = y + h * .35, vw = w * .6; for (let k = 0; k < 6; k++) { gh.fillStyle = '#5a5a5a'; gh.fillRect(vx, vy + k * 5, vw, 2.4); gc.fillStyle = 'rgba(0,0,0,.45)'; gc.fillRect(vx, vy + k * 5, vw, 2.4); } }
+    // friso de luz (emissivo) em algumas juntas
+    if (rnd() < o.strips) { const horiz = rnd() < .6; ge.fillStyle = '#fff'; gc.fillStyle = 'rgba(255,255,255,.4)';
+      if (horiz) { const yy = y + (rnd() < .5 ? 5 : h - 7); ge.fillRect(x + 12, yy, w - 24, 2); gc.fillRect(x + 12, yy, w - 24, 2); }
+      else { const xx = x + (rnd() < .5 ? 5 : w - 7); ge.fillRect(xx, y + 12, 2, h - 24); gc.fillRect(xx, y + 12, 2, h - 24); } }
+    // faixa de perigo (amarela/preta) rara
+    if (rnd() < o.hazard && w > 80) { gc.save(); gc.beginPath(); gc.rect(x + 4, y + h - 16, w - 8, 10); gc.clip(); for (let k = -20; k < w + 20; k += 14) { gc.fillStyle = (k / 14 | 0) % 2 ? 'rgba(20,20,20,.8)' : 'rgba(220,170,40,.75)'; gc.beginPath(); gc.moveTo(x + k, y + h - 6); gc.lineTo(x + k + 7, y + h - 6); gc.lineTo(x + k + 17, y + h - 16); gc.lineTo(x + k + 10, y + h - 16); gc.fill(); } gc.restore(); }
+  }
+  // sujeira escorrida (de cima para baixo) e desgaste
+  for (let k = 0; k < o.grime; k++) { const x = rnd() * N, y = rnd() * N, h = 30 + rnd() * 140; const gg = gc.createLinearGradient(0, y, 0, y + h); gg.addColorStop(0, `rgba(10,8,6,${.12 + rnd() * .15})`); gg.addColorStop(1, 'rgba(10,8,6,0)'); gc.fillStyle = gg; gc.fillRect(x, y, 2 + rnd() * 7, h); }
+  // normal a partir da altura (Sobel)
+  const H = gh.getImageData(0, 0, N, N).data, nI = gh.createImageData(N, N), hv = (x, y) => H[(((y + N) % N) * N + ((x + N) % N)) * 4] / 255;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const dx = (hv(x + 1, y) - hv(x - 1, y)) * o.bump, dy = (hv(x, y + 1) - hv(x, y - 1)) * o.bump, l = Math.hypot(dx, dy, 1), k = (y * N + x) * 4;
+    nI.data[k] = (-dx / l * .5 + .5) * 255; nI.data[k + 1] = (dy / l * .5 + .5) * 255; nI.data[k + 2] = (1 / l * .5 + .5) * 255; nI.data[k + 3] = 255; }
+  gh.putImageData(nI, 0, 0);
+  const tx = (c, srgb) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  return { map: tx(cc, true), normalMap: tx(ch), roughnessMap: tx(cr), emissiveMap: tx(ce, true) };
+}
+function enrich(mat, set, o = {}) {
+  const rp = o.rep || [1, 1], cl = tx => { const c = tx.clone(); c.repeat.set(rp[0], rp[1]); c.needsUpdate = true; return c; }; // repetição própria de cada material
+  set = { map: cl(set.map), normalMap: cl(set.normalMap), roughnessMap: cl(set.roughnessMap), emissiveMap: cl(set.emissiveMap) };
+  Object.assign(mat, { map: set.map, normalMap: set.normalMap, roughnessMap: set.roughnessMap }); mat.normalScale.set(o.ns ?? 1, o.ns ?? 1);
+  if (o.emissive) { mat.emissiveMap = set.emissiveMap; mat.emissive = new THREE.Color(o.emissive); mat.emissiveIntensity = o.ei ?? 1; }
+  if (o.color) mat.color.set(o.color); mat.roughness = o.roughness ?? 1; mat.needsUpdate = true;
+}
+{
+  const conc = panelSet(3, { base: 150, noise: 26, tint: [1, .98, .93], panelVar: .12, rough: 225, rivets: .15, vents: .12, strips: .12, hazard: .12, grime: 120, bump: 5 });
+  const metal = panelSet(7, { base: 120, noise: 18, tint: [.95, 1, 1.05], panelVar: .16, rough: 120, rivets: .6, vents: .3, strips: .35, hazard: .08, grime: 60, bump: 7 });
+  const hull = panelSet(11, { base: 70, noise: 14, tint: [1, .9, 1.25], panelVar: .2, rough: 70, rivets: .3, vents: .15, strips: .5, hazard: 0, grime: 20, bump: 8 });
+  enrich(M.concrete, conc, { rep: [8, 3],  color: '#c8c4b8', emissive: '#5fe8ff', ei: .9, roughness: 1 });
+  enrich(M.base, conc, { rep: [14, 14],  color: '#ffffff', emissive: '#5fe8ff', ei: .9, roughness: 1 });
+  enrich(M.metal, metal, { rep: [3, 3],  color: '#9aa2aa', emissive: '#5fe8ff', ei: 1.3, roughness: .9 }); M.metal.metalness = .65;
+  enrich(M.dark, metal, { rep: [3, 3],  color: '#4a5058', emissive: '#4fd0ff', ei: 1.1, roughness: .85 }); M.dark.metalness = .55;
+  enrich(M.white, metal, { rep: [4, 2],  color: '#e8e8e0', emissive: '#5fe8ff', ei: .8, roughness: .8 });
+  enrich(M.hull, hull, { rep: [2, 2],  color: '#8a72b8', emissive: '#c060ff', ei: 1.6, roughness: .8, ns: 1.2 }); M.hull.metalness = .8;
+  enrich(M.hull2, hull, { rep: [2, 2],  color: '#a890d0', emissive: '#ff60d0', ei: 1.4, roughness: .75, ns: 1.2 }); M.hull2.metalness = .85;
+}
 
 // halo redondo e suave para lâmpadas (evita brilho quadrado)
 // textura da mancha de luz no chão: irradiância de uma lâmpada pontual a altura h (alcance 4,5h), sem borda dura
@@ -679,9 +764,9 @@ function updateFlares() {
     k = fade(f, k);
     if (k < .02) { sp.visible = false; continue; }
     sp.visible = true;
-    sp.position.copy(p).addScaledVector(toC, .7);                            // um pouco à frente da lâmpada (não corta no próprio poste)
+    sp.position.copy(p).addScaledVector(toC, f.ship != null && SHIP_FL[f.ship] ? Math.min(dist * .5, SHIP_FL[f.ship].radius * 1.6 + 1) : .7); // nave: à frente do casco (de perto não some atrás dele)                            // um pouco à frente da lâmpada (não corta no próprio poste)
     const tw = 1 - S.flareTwinkle * .5 * (1 + Math.sin(tm * f.fq + f.ph)) * (.6 + .4 * Math.sin(tm * f.fq * 2.3 + f.ph));
-    const df = clamp(Math.sqrt(90 / Math.max(dist, 1)), .55, 1.3);
+    const df = f.ship != null ? clamp(Math.pow(60 / Math.max(dist, 1), .75), .12, 1.6) : clamp(Math.sqrt(90 / Math.max(dist, 1)), .3, 1.3); // menor com a distância
     // nível da estrela pelo brilho que chega na câmera (ângulo do facho × distância), com histerese
     const br = k * f.str * df, tr = f.tier ?? 1;
     const nt = br > (tr === 2 ? 1.3 : 1.6) ? 2 : br > (tr >= 1 ? .55 : .75) ? 1 : 0;
@@ -707,6 +792,7 @@ const BEAM_MAT = new THREE.ShaderMaterial({
       gl_FragColor = vec4(uColor * (a * uOpacity), 1.); }`,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
 });
+const LAMP_BEAM_MAT = BEAM_MAT.clone(); LAMP_BEAM_MAT.uniforms.uColor.value = new THREE.Color('#ffdcaa'); LAMP_BEAM_MAT.uniforms.uOpacity.value = .9; // feixe do poste mais visível que o dos faróis
 function killLight(L) { if (!L) return; L.intensity = 0; L.userData.dead = true; if (L.shadow) { L.shadow.autoUpdate = false; L.shadow.needsUpdate = false; } }
 function enforceShadowBudget() {
   // prioridade: sol > holofote da torre > farol do veículo pilotado > holofote da câmera > luzes coloridas > postes
@@ -1143,7 +1229,7 @@ function buildWorld(R) {
   terrain.receiveShadow = true; terrain.castShadow = false; // o relevo quase nunca projeta sombra visível; economiza ~1 M triângulos
   world.add(terrain);
   // água
-  const water = mesh(new THREE.PlaneGeometry(SIZE, SIZE), waterMat(), 0, R.water, 0);
+  const water = mesh(new THREE.PlaneGeometry(SIZE, SIZE, 220, 220), waterMat(), 0, R.water, 0); // malha densa: ondas de Gerstner no vértice
   water.rotation.x = -Math.PI / 2; water.receiveShadow = false; water.castShadow = false; // sombra dura das luzes coloridas serrilhava a água
   water.renderOrder = -2; // desenha a água antes de halos, feixes e partículas: o brilho na frente dela fica por cima
   world.add(water);
@@ -1284,7 +1370,7 @@ function buildBase(R) {
   COLOR_HALOS.length = 0;
   COLOR_POS.forEach((p, i) => {
     const pg = new THREE.Group(); pg.position.set(p[0], y, p[2]);
-    pg.add(shadowAll(cyl(.4, .6, p[1], 8, M.dark, 0, p[1] / 2, 0), true, false));
+    pg.add(shadowAll(cyl(.4, .6, p[1], 8, M.dark, 0, p[1] / 2, 0), false, false)); // sem sombra: a luz em cima projetaria o octógono da haste
     const bulb = mesh(new THREE.SphereGeometry(.5, 16, 12), new THREE.MeshBasicMaterial({ color: '#fff' }), 0, p[1] + .6, 0);
     const h = halo(new THREE.Color('#fff'), 16, 0, p[1] + .6, 0); // brilho só no ar, em volta da lâmpada
     // luz no chão com queda física: E(r) = I·cosθ/d² = I·h/(h²+r²)^1.5 — mancha deitada no piso, sem atravessar o relevo
@@ -1347,12 +1433,12 @@ function buildBase(R) {
   LAMPS.length = 0; LAMP_HEADS.length = 0;
   for (let i = 0; i < 10; i++) {
     const a = i / 10 * TAU + .3, r = 92;
-    const g = new THREE.Group(); g.add(cyl(.2, .3, 9, 6, M.dark, 0, 4.5, 0), cyl(.9, .5, .5, 12, M.dark, 0, 9.3, 0), mesh(new THREE.SphereGeometry(.32, 14, 10), M.lamp, 0, 8.95, 0), halo(new THREE.Color(.5, .4, .28), 34, 0, 8.6, 0), starSprite('#ffe2b0', 4.5, 0, 8.9, 0));
-    g.position.set(Math.cos(a) * r, y, Math.sin(a) * r); shadowAll(g, true, false); world.add(g);
+    const g = new THREE.Group(); g.add(cyl(.2, .3, 9, 6, M.dark, 0, 4.5, 0), cyl(.9, .5, .5, 12, M.dark, 0, 9.3, 0), mesh(new THREE.SphereGeometry(.32, 14, 10), M.lamp, 0, 8.95, 0), halo(new THREE.Color(.42, .33, .22), 9, 0, 8.6, 0)); // halo pequeno: a estrela direcional cuida do brilho forte
+    g.position.set(Math.cos(a) * r, y, Math.sin(a) * r); shadowAll(g, false, false); world.add(g); // haste sem sombra: a luz fica em cima dela e projetava um hexágono no chão
     const lampProp = addProp('lamp', g.position.x, g.position.z, .8, 9, 30, [g], { glow: g.children.slice(2) });
     LAMP_HEADS.push({ g, a, prop: lampProp });
     { // feixe cônico visível do poste até o chão, levemente voltado para dentro da base
-      const bm = mkBeam(9.6, .45, 5.2); bm.position.set(0, 8.75, 0); g.add(bm); g.updateMatrixWorld(true);
+      const bm = mkBeam(9.6, .45, 5.2); bm.material = LAMP_BEAM_MAT; bm.position.set(0, 8.75, 0); g.add(bm); g.updateMatrixWorld(true);
       bm.lookAt(g.position.x - Math.cos(a) * 3.5, g.position.y, g.position.z - Math.sin(a) * 3.5);
       if (lampProp.glow) lampProp.glow.push(bm); }
     if (i % 2 === 0) { // holofote real voltado para dentro da base
@@ -1429,35 +1515,60 @@ const VEH = {
               { name: 'Onda de choque', rate: .5, dmg: 650, radius: 75, ammo: 2, reload: 14, kind: 'nova' }] }
 };
 function mkTurret() {
+  // Torreta AA Tupã: tudo quadrado e funcional; só o canhão de luz é redondo, num pedestal no topo.
+  // Slots p/ modelo externo futuro (ver MODEL_SLOTS): base, yaw (corpo), pitch (armas), sl (holofote), muzzles.
   const g = new THREE.Group();
-  g.add(lathe([[0, 0], [4.3, 0], [4.3, .5], [3.8, 1.2], [3.1, 1.9], [0, 2.0]], 28, M.dark));
-  g.add(mesh(new THREE.TorusGeometry(3.4, .12, 6, 40), M.glowG, 0, 1.6, 0).rotateX(Math.PI / 2));
-  const yaw = new THREE.Group(); yaw.position.y = 2.0; g.add(yaw);
-  const dome = lathe([[0, 0], [3.1, 0], [3.3, .6], [3.1, 1.6], [2.4, 2.5], [1.2, 3.0], [0, 3.1]], 28, M.camo); dome.scale.set(1, .9, 1.25); yaw.add(dome);
-  const eye = mesh(new THREE.SphereGeometry(.55, 16, 12), M.glass, 0, 2.1, 3.3); eye.scale.z = .6; yaw.add(eye);
-  const rd = mesh(new THREE.CylinderGeometry(1.3, 1.3, .15, 24), M.white, 0, 3.3, -2.4); rd.rotation.x = .6; yaw.add(rd);
-  const pitch = new THREE.Group(); pitch.position.set(0, 1.6, .9); yaw.add(pitch);
-  pitch.add(rbox(3.4, 1.5, 2.2, .55, M.dark, 0, 0, .3));
-  const muzzles = [];
-  for (const s of [-1, 1]) {
-    const b = cyl(.16, .2, 5.6, 12, M.dark, s * 1.0, 0, 3.2); b.rotation.x = Math.PI / 2; pitch.add(b);
-    const sl = cyl(.3, .3, 1.6, 12, M.metal, s * 1.0, 0, 1.6); sl.rotation.x = Math.PI / 2; pitch.add(sl);
-    const br = cyl(.26, .22, .7, 12, M.metal, s * 1.0, 0, 6.0); br.rotation.x = Math.PI / 2; pitch.add(br);
-    const m = new THREE.Object3D(); m.position.set(s * 1.0, 0, 6.5); pitch.add(m); muzzles.push(m);
+  // plataforma quadrada com frisos de luz e caixas de munição nos cantos
+  g.add(rbox(8.4, 1.0, 8.4, .25, M.dark, 0, .5, 0), rbox(7.6, .3, 7.6, .12, M.metal, 0, 1.15, 0));
+  for (const s of [-1, 1]) { g.add(box(8.5, .09, .09, M.glowG, 0, .95, s * 4.22), box(.09, .09, 8.5, M.glowG, s * 4.22, .95, 0)); }
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    g.add(rbox(1.2, 1.0, 1.2, .1, M.camo, sx * 3.55, 1.8, sz * 3.55), box(1.24, .12, 1.24, M.dark, sx * 3.55, 2.05, sz * 3.55)); // caixa de munição + tampa
+    g.add(box(.5, .18, .06, M.glowO, sx * 3.55, 1.7, sz * 3.55 + sz * .62)); // etiqueta luminosa
   }
+  // corpo giratório quadrado
+  const yaw = new THREE.Group(); yaw.position.y = 1.3; g.add(yaw);
+  yaw.add(cyl(2.6, 2.8, .4, 24, M.dark, 0, .2, 0)); // rolamento
+  yaw.add(rbox(5.2, 2.2, 5.6, .35, M.camo, 0, 1.5, -.3));
+  for (const s of [-1, 1]) { const pl = rbox(.3, 1.7, 4.6, .1, M.dark, s * 2.78, 1.45, -.3); pl.rotation.z = s * -.12; yaw.add(pl); } // blindagem lateral inclinada
+  yaw.add(rbox(4.2, 1.4, 1.4, .2, M.metal, 0, 1.4, -3.45)); // carregador de munição traseiro
+  for (let k = 0; k < 3; k++) yaw.add(box(3.6, .1, .05, M.dark, 0, 1.0 + k * .35, -4.17)); // aletas do carregador
+  yaw.add(cyl(.8, .8, .15, 16, M.dark, -1.4, 2.66, -1.5), cyl(.04, .04, 2.2, 4, M.dark, 1.9, 3.7, -2.4)); // escotilha e antena
+  yaw.add(box(4.6, .07, .07, M.glowG, 0, 2.2, 2.52)); // friso frontal
+  // armas: eixo de inclinação no centro do corpo (em volta do pedestal do holofote);
+  // metralhadora centralizada na frente, 1 lançador de mísseis de cada lado (disparam alternados)
+  const pitch = new THREE.Group(); pitch.position.set(0, 1.75, -.3); yaw.add(pitch);
+  pitch.add(rbox(2.0, 1.3, 1.1, .2, M.dark, 0, 0, 2.5)); // mantelete
+  pitch.add(rbox(.9, .8, 1.8, .12, M.metal, 0, 0, 3.6)); // caixa da culatra
+  const jacket = cyl(.22, .22, 3.2, 12, M.dark, 0, 0, 5.8); jacket.rotation.x = Math.PI / 2; pitch.add(jacket);
+  for (let k = 0; k < 5; k++) { const r = cyl(.27, .27, .1, 12, M.metal, 0, 0, 4.6 + k * .55); r.rotation.x = Math.PI / 2; pitch.add(r); } // cano perfurado
+  const brake = cyl(.3, .25, .55, 10, M.metal, 0, 0, 7.55); brake.rotation.x = Math.PI / 2; pitch.add(brake); // freio de boca
+  pitch.add(box(.3, .22, 2.4, M.metal, .62, -.15, 1.7)); // esteira de munição
+  const muzzles = [];
+  for (const s of [-1, 1]) { const m = new THREE.Object3D(); m.position.set(s * .05, 0, 7.85); pitch.add(m); muzzles.push(m); } // tiro sai do cano central
   const pods = [];
   for (const s of [-1, 1]) {
-    pitch.add(rbox(1.1, 1.5, 2.6, .35, M.camo, s * 2.7, .4, .5));
-    for (let i = 0; i < 4; i++) { const c = mesh(new THREE.ConeGeometry(.18, .5, 8), M.white, s * 2.7 + (i % 2 - .5) * .45, .4 + ((i >> 1) - .5) * .55, 1.95); c.rotation.x = Math.PI / 2; pitch.add(c); }
-    const m = new THREE.Object3D(); m.position.set(s * 2.7, .4, 2); pitch.add(m); pods.push(m);
+    pitch.add(box(.9, .45, .7, M.dark, s * 2.95, .2, .1)); // munhão (braço lateral)
+    pitch.add(rbox(1.5, 1.5, 2.4, .15, M.camo, s * 3.45, .35, .2));
+    pitch.add(box(1.56, .1, 2.0, M.dark, s * 3.45, 1.12, .2));
+    for (let k = 0; k < 4; k++) { const x = s * 3.45 + (k % 2 - .5) * .7, y = .35 + ((k >> 1) - .5) * .7;
+      const tb = cyl(.27, .27, .15, 12, M.dark, x, y, 1.43); tb.rotation.x = Math.PI / 2; pitch.add(tb);
+      const gl = cyl(.18, .18, .04, 12, M.glowO, x, y, 1.5); gl.rotation.x = Math.PI / 2; pitch.add(gl); }
+    const m = new THREE.Object3D(); m.position.set(s * 3.45, .35, 1.65); pitch.add(m); pods.push(m); // míssil sai do lançador (alternando lados)
   }
-  // holofote de busca: cabeça própria em cima da cúpula que persegue os inimigos
-  const sl = new THREE.Group(); sl.position.set(0, 5.4, -.6); g.add(sl);
-  g.add(cyl(.22, .3, 3.4, 10, M.dark, 0, 3.7, -.6));
-  const hs = lathe([[0, -.9], [.75, -.9], [.95, -.2], [1.05, .55], [.95, .62], [0, .62]], 22, M.dark); hs.rotation.x = Math.PI / 2; sl.add(hs);
-  sl.add(mesh(new THREE.CircleGeometry(.92, 22), M.lampLens, 0, 0, .64));
-  const lights = [mkHeadlight(sl, 0, 0, 1.6, { dist: 900, angle: .13, pen: .35, beam: 260, r0: .8, halo: 10, kind: 'tower' })];
-  return { g, yaw, pitch, sl, muzzles: [muzzles, pods], lights };
+  // canhão de luz: holofote militar baixo, num pedestal curto no centro (o corpo gira em volta dele)
+  g.add(cyl(.95, 1.1, .6, 16, M.dark, 0, 4.15, 0), cyl(1.0, 1.0, .1, 16, M.glowG, 0, 4.5, 0)); // pedestal curto
+  // garfo gira para os lados (slYaw); o farol só inclina dentro dele (sl) e fica alto o bastante para nunca tocar a base
+  const slYaw = new THREE.Group(); slYaw.position.set(0, 4.55, 0); g.add(slYaw);
+  slYaw.add(cyl(.7, .8, .2, 16, M.metal, 0, .05, 0)); // prato giratório
+  for (const s of [-1, 1]) slYaw.add(box(.18, 1.55, .6, M.metal, s * 1.05, .85, 0)); // braços do garfo
+  const sl = new THREE.Group(); sl.position.set(0, 1.4, 0); slYaw.add(sl);
+  const hs = cyl(.72, .8, 1.2, 20, M.dark, 0, 0, -.15); hs.rotation.x = Math.PI / 2; sl.add(hs); // corpo curto do holofote
+  for (let k = 0; k < 3; k++) sl.add(box(1.2, .05, .6, M.metal, 0, .82 - k * .1, -.35)); // aletas de refrigeração
+  const rim = cyl(.86, .86, .16, 20, M.metal, 0, 0, .48); rim.rotation.x = Math.PI / 2; sl.add(rim);
+  for (const s of [-1, 1]) { const ax = cyl(.14, .14, .2, 8, M.dark, s * .88, 0, 0); ax.rotation.z = Math.PI / 2; sl.add(ax); } // eixo
+  sl.add(mesh(new THREE.CircleGeometry(.72, 22), M.lampLens, 0, 0, .57));
+  const lights = [mkHeadlight(sl, 0, 0, .8, { dist: 900, angle: .13, pen: .35, beam: 260, r0: .8, halo: 10, kind: 'tower' })];
+  return { g, yaw, pitch, sl, slYaw, muzzles: [muzzles, pods], lights };
 }
 function mkTank() {
   const g = new THREE.Group(), hull = new THREE.Group(); g.add(hull);
@@ -1480,12 +1591,27 @@ function mkTank() {
   const fe = mesh(new THREE.CapsuleGeometry(.34, 1.2, 4, 14), M.dark, 0, 0, 3.4); fe.rotation.x = Math.PI / 2; pitch.add(fe);
   const mb = cyl(.34, .3, .8, 14, M.metal, 0, 0, 6.8); mb.rotation.x = Math.PI / 2; pitch.add(mb);
   const mz = new THREE.Object3D(); mz.position.set(0, 0, 7.3); pitch.add(mz);
-  const rws = new THREE.Group(); rws.position.set(-1, 1.6, -.2); turret.add(rws);
-  rws.add(rbox(.7, .5, .8, .15, M.dark, 0, 0, 0)); const mg = cyl(.06, .06, 1.6, 6, M.dark, 0, .05, .9); mg.rotation.x = Math.PI / 2; rws.add(mg);
-  const mgz = new THREE.Object3D(); mgz.position.set(0, .05, 1.8); rws.add(mgz);
+  // braço mecânico da metralhadora rotativa: anel 360° no teto → coluna com pistão → garfo de elevação → canhão de 6 canos
+  const rwsYaw = new THREE.Group(); rwsYaw.position.set(-.9, 1.45, -1.0); turret.add(rwsYaw);
+  rwsYaw.add(cyl(.75, .82, .22, 20, M.dark, 0, 0, 0), cyl(.55, .55, .05, 20, M.glowG, 0, .13, 0)); // anel giratório
+  for (let k = 0; k < 8; k++) { const a = k / 8 * TAU; rwsYaw.add(box(.1, .1, .1, M.metal, Math.cos(a) * .7, .1, Math.sin(a) * .7)); } // parafusos do anel
+  rwsYaw.add(rbox(.5, 1.0, .5, .08, M.metal, 0, .6, -.15)); // coluna (ombro)
+  const pist = cyl(.07, .07, .9, 8, M.white, .32, .6, .1); pist.rotation.x = .35; rwsYaw.add(pist); // pistão hidráulico
+  rwsYaw.add(cyl(.11, .11, .4, 8, M.dark, .32, .35, .0));
+  rwsYaw.add(rbox(.55, .45, .5, .06, M.camo, -.45, .45, -.25)); // caixa de munição presa ao anel (gira junto)
+  rwsYaw.add(box(.12, .5, .12, M.metal, -.2, .85, -.25)); // calha da esteira
+  for (const s of [-1, 1]) rwsYaw.add(box(.1, .55, .45, M.metal, s * .38, 1.15, -.1)); // garfo (orelhas)
+  const rws = new THREE.Group(); rws.position.set(0, 1.25, -.1); rwsYaw.add(rws); // eixo de elevação (cotovelo)
+  const ax = cyl(.13, .13, .9, 10, M.dark, 0, 0, 0); ax.rotation.z = Math.PI / 2; rws.add(ax);
+  rws.add(rbox(.5, .38, 1.0, .08, M.dark, 0, 0, .3)); // carcaça do motor dos canos
+  rws.add(box(.22, .2, .25, M.dark, 0, .3, .2), mesh(new THREE.CircleGeometry(.07, 10), M.glass, 0, .3, .33)); // câmera de mira
+  const gat = new THREE.Group(); gat.position.set(0, 0, .8); rws.add(gat);
+  for (let k = 0; k < 6; k++) { const a = k / 6 * TAU, b = cyl(.045, .045, 1.4, 6, M.dark, Math.cos(a) * .12, Math.sin(a) * .12, .7); b.rotation.x = Math.PI / 2; gat.add(b); }
+  for (const z of [.2, 1.25]) { const c = cyl(.19, .19, .1, 12, M.metal, 0, 0, z); c.rotation.x = Math.PI / 2; gat.add(c); }
+  const mgz = new THREE.Object3D(); mgz.position.set(0, 0, 2.3); rws.add(mgz);
   const lights = [mkHeadlight(hull, -2.2, 1.95, 5.05, { dist: 150, angle: .48, dy: -3.2, beam: 26, halo: 2.2 }), mkHeadlight(hull, 2.2, 1.95, 5.05, { dist: 150, angle: .48, dy: -3.2, beam: 26, halo: 2.2 })];
   lights[1].noShadow = true;
-  return { g, hull, turret, pitch, rws, muzzles: [[mgz], [mz]], lights };
+  return { g, hull, turret, pitch, rws, rwsYaw, gat, muzzles: [[mgz], [mz]], lights };
 }
 function mkHeli() {
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
@@ -1582,9 +1708,10 @@ function createVehicle(kind) {
   const tower = cls === 'turret' ? towerHeight() : 0;
   const y = region.baseH + (cls === 'turret' ? 1.4 : cls === 'heli' ? 2.0 : 0) + (def0.yOff || 0) + tower;
   if (tower) { // pedestal de concreto com escada de serviço: a torre fica acima de todos os prédios
-    const ped = cyl(3.6, 4.6, tower + 1.4, 20, M.concrete || M.dark, 0, -(tower + 1.4) / 2, 0); m.g.add(ped);
-    m.g.add(mesh(new THREE.TorusGeometry(4.4, .18, 6, 32), M.glowG, 0, -tower * .5, 0).rotateX(Math.PI / 2));
-    for (let i = 0; i < Math.floor(tower / 1.2); i++) m.g.add(box(1.2, .1, .3, M.dark, 0, -tower - 1 + i * 1.2, 4.7));
+    const ped = rbox(7.6, tower + 1.4, 7.6, .3, M.concrete || M.dark, 0, -(tower + 1.4) / 2, 0); m.g.add(ped); // pedestal quadrado
+    for (const s of [-1, 1]) { m.g.add(box(7.7, .16, .16, M.glowG, 0, -tower * .5, s * 3.86), box(.16, .16, 7.7, M.glowG, s * 3.86, -tower * .5, 0)); }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) m.g.add(box(.5, tower + 1.4, .5, M.dark, sx * 3.7, -(tower + 1.4) / 2, sz * 3.7)); // colunas de canto
+    for (let i = 0; i < Math.floor(tower / 1.2); i++) m.g.add(box(1.2, .1, .3, M.dark, 0, -tower - 1 + i * 1.2, 3.95));
   }
   m.g.position.set(px, y, pz);
   const def = VEH[kind];
@@ -1673,6 +1800,10 @@ function templates() {
 }
 templates();
 const enemies = [];
+const MISSILE_RANGE = 2000, RADAR_RANGE = 2000; // mísseis perseguidores e radar: 2 km
+// raio de nascimento: ~1 km além do que a névoa deixa ver (ar até 2,5 km; chão até a borda do mapa)
+function visRange() { return clamp(1.6 / Math.max(S.fogDensity || .001, .0003), 500, 1500); }
+function spawnR(ground) { const r = visRange() + 1000; return ground ? Math.min(1240, r) : Math.min(2500, r); }
 function spawnEnemy(kind, opt = {}) {
   const def = ENEMY[kind];
   let mesh3;
@@ -1687,7 +1818,7 @@ function spawnEnemy(kind, opt = {}) {
   const az = (ground ? pick(G.groundDirs || [region.spawnAz]) + rand(-7, 7) : pick(G.airDirs || [region.spawnAz]) + rand(-30, 30)) * DEG;
   if (opt.pos) e.pos.copy(opt.pos);
   else if (kind === 'drone' && opt.far) {
-    const r = rand(650, 800); e.center = V3(Math.sin(az) * r, 0, Math.cos(az) * r); e.alt = rand(60, 120); e.orbitR = 20; e.orbitS = .6; e.phase = 0; e.diveT = opt.dive ?? rand(0, 3);
+    const r = spawnR(true) * rand(.88, 1); e.center = V3(Math.sin(az) * r, 0, Math.cos(az) * r); e.alt = rand(60, 120); e.orbitR = 20; e.orbitS = .6; e.phase = 0; e.diveT = opt.dive ?? rand(0, 3);
     e.pos.set(e.center.x, heightAt(e.center.x, e.center.z) + e.alt, e.center.z);
   } else if (kind === 'drone') {
     const r = rand(...(opt.r || [80, 200])), a = rand(0, TAU);
@@ -1696,12 +1827,12 @@ function spawnEnemy(kind, opt = {}) {
     e.diveT = opt.dive ?? rand(9, 20) * (1.5 - .5 * Math.min(1, heat()));
     e.pos.set(e.center.x, heightAt(e.center.x, e.center.z) + e.alt, e.center.z);
   } else if (kind === 'crawler' || kind === 'buggy') {
-    const r = rand(520, 680); e.pos.set(Math.sin(az) * r, 0, Math.cos(az) * r); e.pos.y = heightAt(e.pos.x, e.pos.z) + 1;
+    const r = spawnR(true) * rand(.9, 1); e.pos.set(Math.sin(az) * r, 0, Math.cos(az) * r); e.pos.y = heightAt(e.pos.x, e.pos.z) + 1;
   } else if (kind === 'dropship') {
-    const r = 950; e.pos.set(Math.sin(az) * r, 320, Math.cos(az) * r);
+    const r = spawnR(false) * .85; e.pos.set(Math.sin(az) * r, 320, Math.cos(az) * r);
     e.hover = V3(Math.sin(az) * 280, 0, Math.cos(az) * 280); e.hover.y = heightAt(e.hover.x, e.hover.z) + 85;
   } else {
-    const r = rand(880, 980); e.pos.set(Math.sin(az) * r, rand(150, 260), Math.cos(az) * r);
+    const r = spawnR(false) * rand(.9, 1); e.pos.set(Math.sin(az) * r, rand(150, 260), Math.cos(az) * r);
     if (kind === 'bomber') e.pos.y = 150;
   }
   if (def.air && kind !== 'drone' && kind !== 'power' && kind !== 'dropship') {
@@ -2156,7 +2287,7 @@ function updateProjectiles(dt) {
       // todo míssil do jogador é perseguidor: sem alvo (ou alvo morto), procura outro em voo
       if (p.owner === 'p' && (!p.target || !p.target.alive || p.target.dying)) {
         p.seekT = (p.seekT || 0) - dt;
-        if (p.seekT <= 0) { p.seekT = .15; p.target = acquireMissileTarget(p.pos, _c.copy(p.vel).normalize(), 70 * DEG, 1100); }
+        if (p.seekT <= 0) { p.seekT = .15; p.target = acquireMissileTarget(p.pos, _c.copy(p.vel).normalize(), 70 * DEG, MISSILE_RANGE); }
       }
       if (p.target && p.target.alive && !p.target.dying && p.age > (p.boost || .12)) {
         // mira no ponto de interceptação (onde o alvo vai estar), como os atiradores inimigos
@@ -3404,10 +3535,13 @@ function updatePlayer(dt) {
     v.turYaw = followAngle(v.turYaw, wantYaw, 6, T.turretRate * ts, .3 * DEG, dt);
     v.gunPitch = clamp(chase(v.gunPitch, wantPitch, T.cannonRate * ts, dt), -.25, .55); // o canhão tem limite físico
     v.rwsPitch = clamp(chase(v.rwsPitch, wantPitch, T.rwsRate * ts, dt), -.25, 1.45);
+    v.rwsYawW = followAngle(v.rwsYawW ?? v.turYaw, wantYaw, 14, 6.3, .2 * DEG, dt); // braço gira 360° rápido, independente da torre
     v.m.turret.rotation.y = v.turYaw - v.yaw;
     v.m.pitch.rotation.x = -v.gunPitch;
     v.m.rws.rotation.x = -v.rwsPitch;
-    dirFrom(v.turYaw, v.rwsPitch, v.gunDir);
+    if (v.m.rwsYaw) v.m.rwsYaw.rotation.y = v.rwsYawW - v.turYaw;
+    if (v.m.gat) v.m.gat.rotation.z += dt * (v.cool[0] > 0 ? 38 : 2); // canos giram ao atirar
+    dirFrom(v.rwsYawW, v.rwsPitch, v.gunDir);
     if (Math.abs(v.speed) > 4 && Math.random() < .5 * S.particles) {
       for (const s of [-1, 1]) { const bx = v.pos.x - Math.sin(v.yaw) * 4 + Math.cos(v.yaw) * s * 3, bz = v.pos.z - Math.cos(v.yaw) * 4 - Math.sin(v.yaw) * s * 3; SMOKE.spawn(bx, v.pos.y + .5, bz, rand(-1, 1), rand(.5, 2), rand(-1, 1), rand(1, 2), 1, 5, .55, .47, .36, .6, .55, .46, .45, 1, -.5); }
     }
@@ -3609,7 +3743,7 @@ function supportStep(v, dt) {
   v.turYaw = followAngle(v.turYaw ?? v.aimYaw, ty, 10, AA.yawRate * rate, 0, dt);
   v.gunPitch = clamp((v.gunPitch ?? 0) + clamp((clamp(tp, -30 * DEG, 85 * DEG) - (v.gunPitch ?? 0)) * 10, -AA.pitchRate * rate, AA.pitchRate * rate) * dt, -30 * DEG, 85 * DEG);
   if (v.cls === 'turret') { v.m.yaw.rotation.y = v.turYaw; v.m.pitch.rotation.x = -v.gunPitch; }
-  else if (v.cls === 'tank') { v.m.turret.rotation.y = v.turYaw - v.yaw; if (v.m.rws) v.m.rws.rotation.x = -v.gunPitch; }
+  else if (v.cls === 'tank') { v.m.turret.rotation.y = v.turYaw - v.yaw; if (v.m.rws) v.m.rws.rotation.x = -v.gunPitch; if (v.m.rwsYaw) v.m.rwsYaw.rotation.y = 0; if (v.m.gat) v.m.gat.rotation.z += dt * (v.cool[0] > 0 ? 38 : 2); }
   else if (v.cls === 'heli') { v.yaw = followAngle(v.yaw, v.turYaw, 2, 1.2, 0, dt); v.group.rotation.y = v.yaw; }
   if (!v.gunDir) v.gunDir = V3();
   dirFrom(v.turYaw, v.gunPitch, v.gunDir);
@@ -3720,7 +3854,7 @@ function supFire(v, wi, tgt) {
   const from = muzzleWorld(v, wi), dir = v.gunDir.clone();
   if (w.kind === 'missile' && ((v.sup && v.sup.blocked > 0) || v.cls === 'tank')) { dir.y = Math.max(dir.y, 0) + (v.cls === 'tank' ? .75 : .9); dir.normalize(); } // lançamento em arco
   if (w.spread) { const s2 = w.spread * DEG; dir.x += rand(-s2, s2); dir.y += rand(-s2, s2); dir.z += rand(-s2, s2); dir.normalize(); }
-  const p = spawnProjectile({ pos: from, vel: dir.multiplyScalar(w.kind === 'missile' ? 45 : w.speed), owner: 'p', kind: w.kind, dmg: w.dmg, splash: w.splash || 0, life: w.kind === 'bullet' ? 2.2 : 7, maxSpeed: w.speed });
+  const p = spawnProjectile({ pos: from, vel: dir.multiplyScalar(w.kind === 'missile' ? 45 : w.speed), owner: 'p', kind: w.kind, dmg: w.dmg, splash: w.splash || 0, life: w.kind === 'bullet' ? 2.2 : w.kind === 'missile' ? 2.5 + MISSILE_RANGE / w.speed : 7, maxSpeed: w.speed });
   p.src = 'sup'; p.srcV = v.kind; const as = (G.ai ||= {})[v.kind] ||= { shots: 0, hits: 0, kills: 0 }; as.shots++;
   if (w.kind === 'missile') { p.target = tgt; if (v.cls === 'tank' || (v.sup && v.sup.blocked > 0)) p.boost = .5; else if (v.cls === 'turret') p.boost = .35; sfx('missile', .5, from); } else if (Math.random() < .3) sfx('gun', .3, from);
   for (let i = 0; i < 2; i++) FIRE.spawn(from.x, from.y, from.z, rand(-2, 2), rand(-2, 2), rand(-2, 2), .06, 1.4, .4, 7, 4.5, 1.5, 3, 1, .2, 1, 0, 0);
@@ -3978,8 +4112,8 @@ function fire(v, wi) {
     if (v.cls === 'tank') { dir.y = Math.max(dir.y, 0) + .75; dir.normalize(); }
     mTarget = (G.lock && G.locked && G.lock.alive && !G.lock.dying) ? G.lock : null;
     // perseguidor: sem trava, pega o inimigo mais alinhado com a mira (cone de 60°); se não houver, procura em voo
-    if (!mTarget) mTarget = acquireMissileTarget(from, _e.copy(G.aimPoint).sub(from).normalize(), 60 * DEG, 1000);
-    if (!mTarget) mTarget = acquireMissileTarget(from, dir, 60 * DEG, 1000);
+    if (!mTarget) mTarget = acquireMissileTarget(from, _e.copy(G.aimPoint).sub(from).normalize(), 60 * DEG, MISSILE_RANGE);
+    if (!mTarget) mTarget = acquireMissileTarget(from, dir, 60 * DEG, MISSILE_RANGE);
   }
   let gTarget = null;
   if (w.kind === 'bullet' && S.gunAssist > 0) {
@@ -3989,7 +4123,7 @@ function fire(v, wi) {
   if (w.kind === 'shell') { const dist = G.aimPoint.distanceTo(from), t = dist / w.speed; dir.y += .5 * 9.8 * t * t / Math.max(dist, 1); dir.normalize(); }
   if (w.spread) { const s = w.spread * DEG; dir.x += rand(-s, s); dir.y += rand(-s, s); dir.z += rand(-s, s); dir.normalize(); }
   const vel = dir.clone().multiplyScalar(w.kind === 'missile' ? 45 : w.speed).add(v.vel);
-  const p = spawnProjectile({ pos: from, vel, owner: 'p', kind: w.kind, dmg: w.dmg, splash: w.splash || 0, life: w.kind === 'bullet' ? 2.2 : 7, gravity: w.kind === 'shell' ? 1 : 0, maxSpeed: w.speed });
+  const p = spawnProjectile({ pos: from, vel, owner: 'p', kind: w.kind, dmg: w.dmg, splash: w.splash || 0, life: w.kind === 'bullet' ? 2.2 : w.kind === 'missile' ? 2.5 + MISSILE_RANGE / w.speed : 7, gravity: w.kind === 'shell' ? 1 : 0, maxSpeed: w.speed });
   if (gTarget) p.gseek = gTarget;
   if (w.kind === 'missile') { p.target = mTarget; if (v.cls === 'tank') p.boost = .5; else if (v.cls === 'turret') p.boost = .45; if (w.fromBarrel) p.turn = 3.2; if (w.seek) p.turn = w.turn || 3.8; if (w.turn) p.small = true; sfx('missile', w.turn ? .45 : .8); }
   else if (w.kind === 'shell') { sfx('cannon', 1); G.shake += .5; }
@@ -4471,13 +4605,16 @@ function updateMission(dt) {
   G.time += dt; enemyCommander(dt);
   // ondas
   if (m.arcade) {
-    if (hostiles() === 0) { waveDelay += dt; if (waveDelay > (G.wave ? 5 : 2)) { waveDelay = 0; arcadeWave(); } }
+    waveDelay += dt; // onda nova a cada 45 s mesmo com inimigos vivos (ou antes, se limpar o céu)
+    if ((hostiles() === 0 && waveDelay > (G.wave ? 5 : 2)) || waveDelay > 45) { waveDelay = 0; arcadeWave(); }
   } else if (waveIdx < m.waves.length) {
     const w = m.waves[waveIdx];
     let go = false;
-    if (w.at === 'clear') { if (hostiles() === 0) { waveDelay += dt; if (waveDelay >= (w.delay || 3)) go = true; } }
+    if (w.at === 'clear') { // por horário: chega após w.after s (padrão 40) mesmo sem limpar; limpar antecipa
+      waveDelay += dt; G.clearT = hostiles() === 0 ? (G.clearT || 0) + dt : 0;
+      if (G.clearT >= (w.delay || 3) || waveDelay >= (w.after || 40)) go = true; }
     else if (G.time >= w.at) go = true;
-    if (go) { spawnWave(w); waveIdx++; waveDelay = 0; }
+    if (go) { spawnWave(w); waveIdx++; waveDelay = 0; G.clearT = 0; }
   }
   // dicas
   if (m.hints && hintIdx < m.hints.length && G.time >= m.hints[hintIdx].t) { showHint(m.hints[hintIdx].txt); hintIdx++; }
@@ -4659,13 +4796,13 @@ function approachAlerts(dt) {
 function drawRadar() {
   // Radar fiel: escala em raiz quadrada (perto = mais detalhe), anéis com a distância real, anel amarelo = alcance
   // de tiro do veículo atual. Inimigo dentro do alcance = cheio; fora = vazado; além do radar = seta na borda.
-  const v = player, c = rctx, W = radarCv.width, K = W / 120, R = W / 2 - 4 * K, range = 1000;
+  const v = player, c = rctx, W = radarCv.width, K = W / 120, R = W / 2 - 4 * K, range = RADAR_RANGE;
   const reach = playerReach(v);
   const sc = d => R * Math.sqrt(Math.min(d, range) / range);
   c.clearRect(0, 0, W, W);
   c.save(); c.translate(W / 2, W / 2);
   c.font = (8 * K) + 'px system-ui'; c.textAlign = 'center';
-  for (const m of [100, 300, 600, 1000]) { c.strokeStyle = 'rgba(168,255,207,.22)'; c.lineWidth = 1.5 * K; c.beginPath(); c.arc(0, 0, sc(m), 0, TAU); c.stroke(); c.fillStyle = 'rgba(168,255,207,.55)'; c.fillText(m >= 1000 ? '1 km' : m, 0, -sc(m) + 8 * K); }
+  for (const m of [200, 500, 1000, 2000]) { c.strokeStyle = 'rgba(168,255,207,.22)'; c.lineWidth = 1.5 * K; c.beginPath(); c.arc(0, 0, sc(m), 0, TAU); c.stroke(); c.fillStyle = 'rgba(168,255,207,.55)'; c.fillText(m >= 1000 ? '1 km' : m, 0, -sc(m) + 8 * K); }
   { const r0 = sc(reach), r1 = sc(reach + WARN_M); c.fillStyle = 'rgba(255,170,60,.10)'; c.beginPath(); c.arc(0, 0, r1, 0, TAU); c.arc(0, 0, r0, 0, TAU, true); c.fill(); }
   c.strokeStyle = 'rgba(255,214,107,.7)'; c.setLineDash([4 * K, 3 * K]); c.lineWidth = 1.5 * K; c.beginPath(); c.arc(0, 0, sc(reach), 0, TAU); c.stroke(); c.setLineDash([]);
   // cone de visão da câmera
@@ -4679,7 +4816,18 @@ function drawRadar() {
   };
   for (const b of buildings) { const [x, y] = toR(b.pos); const s = Math.max(3 * K, sc(b.radius + Math.hypot(b.pos.x - v.pos.x, b.pos.z - v.pos.z)) - sc(Math.hypot(b.pos.x - v.pos.x, b.pos.z - v.pos.z))); c.fillStyle = b.alive ? 'rgba(255,210,122,.8)' : '#554'; c.fillRect(x - s / 2, y - s / 2, s, s); }
   for (const o of vehicles) if (o !== v && o.alive) { const [x, y] = toR(o.pos); c.strokeStyle = '#a8ffcf'; c.lineWidth = 1.5 * K; c.strokeRect(x - 4 * K, y - 4 * K, 8 * K, 8 * K); }
+  // prédio do Radar destruído: o minimapa perde os inimigos (fica com estática e um X)
+  const rb = buildings.find(b => b.name === 'Radar'), radarDown = !!rb && !rb.alive;
+  if (radarDown && !G.radarDownMsg) { G.radarDownMsg = true; radio('Radar destruído! Sem contatos inimigos no minimapa.'); sfx('alarm', .6); }
+  if (!radarDown) G.radarDownMsg = false;
+  if (radarDown) {
+    for (let k = 0; k < 140; k++) { const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * R; c.fillStyle = `rgba(168,255,207,${Math.random() * .25})`; c.fillRect(Math.cos(a) * r, Math.sin(a) * r, 2 * K, 2 * K); }
+    c.strokeStyle = 'rgba(255,70,60,.9)'; c.lineWidth = 4 * K; c.lineCap = 'round'; const q = R * .55;
+    c.beginPath(); c.moveTo(-q, -q); c.lineTo(q, q); c.moveTo(q, -q); c.lineTo(-q, q); c.stroke(); c.lineCap = 'butt';
+    c.fillStyle = 'rgba(255,90,80,.95)'; c.font = 'bold ' + (9 * K) + 'px system-ui'; c.fillText('RADAR OFFLINE', 0, R * .82);
+  }
   for (const e of enemies) {
+    if (radarDown) break;
     if (!e.alive || e.dying) continue;
     const [x, y, d] = toR(e.pos);
     const col = e.kind === 'power' ? '#7fd0ff' : e.kind === 'drone' ? '#ffa040' : '#ff5a4a';
@@ -4739,7 +4887,7 @@ function applyGfx() {
   grade.uniforms.contrast.value = S.contrast; grade.uniforms.bright.value = S.brightness; grade.uniforms.levels.value = S.posterize;
   grade.uniforms.dither.value = S.dither; grade.uniforms.vignette.value = S.vignette; grade.uniforms.scan.value = S.scanlines;
   canvas.style.imageRendering = S.pixelated ? 'pixelated' : 'auto';
-  COLOR_LIGHTS.forEach((l, i) => { const dead = l.userData.dead; l.color.set(S['cl' + (i + 1)]); l.intensity = S.colorLights && !dead ? S.colorLightInt * 9 : 0; l.castShadow = S.colorLights && S.colorShadows; });
+  COLOR_LIGHTS.forEach((l, i) => { const dead = l.userData.dead; l.color.set(S['cl' + (i + 1)]); l.intensity = S.colorLights && !dead ? Math.max(150, S.colorLightInt) * 14 : 0; /* nunca apagada por preset sem valor */ l.castShadow = S.colorLights && S.colorShadows; });
   for (const L of LAMPS) { L.intensity = L.userData.dead ? 0 : S.lampInt; L.castShadow = S.lampShadows; }
   applyVehLights();
   M.blob.opacity = S.contactShadows;
@@ -4760,9 +4908,8 @@ function upgradeTextures() {
     mat.normalScale.set(.8, .8); mat.roughness = 1; if (!keepColor) mat.color.set('#ffffff'); mat.needsUpdate = true;
   };
   const r4 = new THREE.Vector2(1, 1);
-  put(M.concrete, 'concrete048', r4, true); put(M.base, 'concrete049', r4);
-  put(M.metal, 'metal063', r4, true); M.metal.metalness = .7;
-  put(M.dark, 'metal064', r4, true);
+  put(M.base, 'concrete049', new THREE.Vector2(10, 10)); // piso da base: concreto real repetido
+  // construções e metais ficam com os painéis sci-fi procedurais (juntas, rebites, frisos de luz) — ver panelSet
   if (world) world.traverse(o => { if (o.userData.terrain) applyTerrainPBR(o.material); });
 }
 function applyTerrainPBR(mat) {
@@ -5042,8 +5189,16 @@ function updateVehLightsFrame(dt) {
       for (const e of enemies) { if (!e.alive || e.dying || !e.hostile) continue; const d = e.pos.distanceTo(_e) * (e.def && e.def.air === false ? 1.4 : 1); if (d < bd) { bd = d; tgt = e; } }
     }
     if (tgt) _f.copy(tgt.pos); else { const a = G.time * .35 + h.v.pos.x; _f.set(_e.x + Math.sin(a) * 120, _e.y + 25 + Math.sin(a * 2.3) * 15, _e.z + Math.cos(a) * 120); }
-    _q0.copy(sl.quaternion); sl.lookAt(_f);
-    sl.quaternion.copy(_q0.slerp(sl.quaternion, 1 - Math.exp(-(tgt ? 7 : 2) * dt)));
+    if (h.v.m.slYaw) { // garfo (giro) + farol (inclinação): duas juntas, sem atravessar a estrutura
+      const yw = h.v.m.slYaw, loc = yw.parent.worldToLocal(_f.clone()), k = 1 - Math.exp(-(tgt ? 7 : 2) * dt);
+      const dx = loc.x - yw.position.x, dz = loc.z - yw.position.z, dy = loc.y - yw.position.y - sl.position.y;
+      yw.rotation.y += angDiff(Math.atan2(dx, dz), yw.rotation.y) * k;
+      const pt = clamp(Math.atan2(dy, Math.hypot(dx, dz)), -.25, 1.3);
+      sl.rotation.x += (-pt - sl.rotation.x) * k;
+    } else {
+      _q0.copy(sl.quaternion); sl.lookAt(_f);
+      sl.quaternion.copy(_q0.slerp(sl.quaternion, 1 - Math.exp(-(tgt ? 7 : 2) * dt)));
+    }
   }
 }
 // qualidade adaptativa: se o FPS ficar baixo por alguns segundos, reduz a resolução interna (até 60%); se sobrar, volta
