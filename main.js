@@ -227,7 +227,7 @@ const DEFAULT_GFX = {
   shadowBias: -0.0005, shadowNormalBias: 0.5, shadowRange: 170,
   skyTop: '#2d6ad6', skyHorizon: '#bdd8f0', skyGround: '#6b6f68', stars: 0,
   fogSync: true, fogColor: '#bdd8f0', fogDensity: 0.0010,
-  nextArrow: true, gunAssist: 6, gunSeek: 3, flares: true, flareSize: 1.7, flareStrength: 1, flareBoom: 1, flareTwinkle: .25, flareSpin: .6,
+  allyMarks: true, nextArrow: true, gunAssist: 6, gunSeek: 3, flares: true, flareSize: 1.7, flareStrength: 1, flareBoom: 1, flareTwinkle: .25, flareSpin: .6,
   starExtra: .6, starFx: false, starRays: 6, starAngle: 15, starLen: 2.2, starStrength: 1.3, starThr: 1.2, starDisp: .3, starSpin: .35, starTwinkle: .3, starCenter: .5,
   exposure: 1.0, toneMap: 'ACES', bloom: true, bloomStrength: 0.6, bloomRadius: 0.45, bloomThreshold: 0.9,
   dynLights: true, explLight: 1.0, explColor: '#ffa050', fireBright: 1.0, particles: 1.0,
@@ -275,7 +275,7 @@ const PRESETS = {
   'Tempestade': { baseColor: '#5a6470', baseInt: 0.3, skyLight: '#8a949e', groundLight: '#2a2a2a', hemiInt: 0.7, sunColor: '#c8d0d8', sunInt: 0.9, sunAz: 100, sunEl: 60, shadowStrength: 0.35, skyTop: '#3c434b', skyHorizon: '#78828c', skyGround: '#3a3d40', fogColor: '#6e7882', fogDensity: 0.0035, exposure: 0.95 },
   'Céu Ossari': { baseColor: '#3a1a4a', baseInt: 0.3, skyLight: '#b06aff', groundLight: '#103020', hemiInt: 0.7, sunColor: '#7dff9a', sunInt: 2.6, sunAz: 320, sunEl: 22, skyTop: '#1a0630', skyHorizon: '#c04aa0', skyGround: '#20102a', fogColor: '#7a3a8a', fogDensity: 0.0016, bloomStrength: 1.0, explColor: '#a0ff60', stars: 0.5 }
 };
-const KEEP_KEYS = ['nextArrow', 'gunAssist', 'gunSeek', 'flareBoom', 'turretEdge', 'edgeBand', 'edgeSpeed', 'flares', 'flareSize', 'flareStrength', 'flareTwinkle', 'flareSpin', 'starExtra', 'starSpin', 'starTwinkle', 'starCenter', 'starFx', 'starRays', 'starAngle', 'starLen', 'starStrength', 'starThr', 'starDisp', 'particles', 'sens', 'invertY', 'missionLighting', 'shadows', 'searchShadow', 'ctrl', 'aimAssist', 'padSens', 'wheelSens', 'ownFx', 'heliCam', 'mouseMode', 'cursorTurn', 'pbr', 'autoQ', 'groundK'];
+const KEEP_KEYS = ['allyMarks', 'nextArrow', 'gunAssist', 'gunSeek', 'flareBoom', 'turretEdge', 'edgeBand', 'edgeSpeed', 'flares', 'flareSize', 'flareStrength', 'flareTwinkle', 'flareSpin', 'starExtra', 'starSpin', 'starTwinkle', 'starCenter', 'starFx', 'starRays', 'starAngle', 'starLen', 'starStrength', 'starThr', 'starDisp', 'particles', 'sens', 'invertY', 'missionLighting', 'shadows', 'searchShadow', 'ctrl', 'aimAssist', 'padSens', 'wheelSens', 'ownFx', 'heliCam', 'mouseMode', 'cursorTurn', 'pbr', 'autoQ', 'groundK'];
 const easy = () => S.ctrl !== 'Clássico';
 const S = Object.assign({}, DEFAULT_GFX, PRESETS['Noite Ossari (retrô)'], { preset: 'Noite Ossari (retrô)' }, store.get('ch_gfx8', {}));
 
@@ -1893,7 +1893,7 @@ function groundAI(e, dt) {
         e.bumpT = .8;
         const big = clamp(b.radius / 6, .8, 2.5);                         // casa ~1, hangar ~2,5
         hurtEnemy(e, Math.min(e.maxHp * .06, (1 + spd * .15) * big * (b.civil ? 1.2 : 1))); // casa > árvore, mas nunca mais de 6% da vida por batida
-        damageBuilding(b, spd * 1.6 * (e.def.mass || 8000) / 5000, e.pos.clone());
+        G.dmgTag = 'colisao_inimigo_chao'; damageBuilding(b, spd * 1.6 * (e.def.mass || 8000) / 5000, e.pos.clone()); G.dmgTag = null;
         paperBurst(_d.set(b.pos.x + nx * b.radius, e.pos.y + 1, b.pos.z + nz * b.radius), 4, b.hex || '#888888', 1, 1);
         e.bumpSlow = .6; if (!e.alive) return;
       }
@@ -1933,7 +1933,7 @@ function airCollide(e, ground) {
     if (e.pos.y < top + e.radius * .3 && Math.hypot(e.pos.x - b.pos.x, e.pos.z - b.pos.z) < b.radius + e.radius * .5) {
       e.bumpT = .6;
       const spd = e.vel.length(), big = clamp(b.radius / 6, .8, 2.5);
-      damageBuilding(b, spd * 2.2 * big, e.pos.clone());
+      G.dmgTag = 'colisao_inimigo_ar'; damageBuilding(b, spd * 2.2 * big, e.pos.clone()); G.dmgTag = null;
       hurtEnemy(e, e.maxHp * clamp(.15 * big + spd / 400, .2, .9));
       explode(e.pos, 1.1, { debris: true });
       if (e.alive && !e.dying) { e.vel.y = Math.abs(e.vel.y) + 12; e.state = 'break'; e.tb = 0; e.wp = e.pos.clone().add(_a.set(rand(-200, 200), 160, rand(-200, 200))); }
@@ -2020,7 +2020,7 @@ function removeProjectile(p, i) { scene.remove(p.mesh); if (p.star) scene.remove
 function updateProjectiles(dt) {
   for (let i = projectiles.length - 1; i >= 0; i--) {
     const p = projectiles[i];
-    p.prev.copy(p.pos); p.age += dt; p.life -= dt; G.curSrc = p.src || null; G.curSrcV = p.srcV || null;
+    p.prev.copy(p.pos); p.age += dt; p.life -= dt; G.curSrc = p.src || null; G.curSrcV = p.srcV || null; G.curOwner = p.owner; G.curKind = p.kind;
     if (p.gravity) p.vel.y -= 9.8 * p.gravity * dt;
     if (p.gseek) { const T = p.gseek; if (!T.alive || T.dying) p.gseek = null; else {
       const sp = p.vel.length(); _ga.copy(p.vel).divideScalar(sp); centerOf(T, _gb); if (T.vel) _gb.addScaledVector(T.vel, Math.min(1, _gb.distanceTo(p.pos) / sp));
@@ -2088,7 +2088,7 @@ function updateProjectiles(dt) {
       removeProjectile(p, i);
     } else if (p.mesh.material === PMAT.missile) { }
   }
-  G.curSrc = null;
+  G.curSrc = null; G.curOwner = null;
 }
 function impact(p, at, ground = false) {
   if (p.kind === 'bullet') {
@@ -2122,7 +2122,7 @@ function wreckDamage(e, at, extraR = 0, spd = 0) {
   const dmg = (e.def.atk || 30) * WRECK_FRAC + (spd ? impactEnergy(e.def.mass || 5000, Infinity, spd) / J_PER_HP * 1.6 : 0), r = e.def.radius * .8 + 7 + extraR;
   envSplash(at, r, dmg * 1.5);
   if (player && player.alive) { const d = Math.max(0, at.distanceTo(centerOf(player, _f)) - player.radius); if (d < r) damagePlayer(dmg * clamp(1 - d / r, .5, 1)); }
-  for (const b of buildings) { const d = b.pos.distanceTo(at); if (d < r + b.radius) damageBuilding(b, dmg * clamp(1 - d / (r + b.radius), .4, 1), at); }
+  G.dmgTag = 'destroco_caindo'; for (const b of buildings) { const d = b.pos.distanceTo(at); if (d < r + b.radius) damageBuilding(b, .5 * dmg * clamp(1 - d / (r + b.radius), .4, 1), at); } G.dmgTag = null;
 }
 function splashWater(at) {
   for (let i = 0; i < 14; i++) SMOKE.spawn(at.x, region.water, at.z, rand(-3, 3), rand(6, 16), rand(-3, 3), rand(.6, 1.2), 1, 3, .8, .85, .9, .7, .75, .8, .8, .5, 14);
@@ -2325,7 +2325,7 @@ function updateFx(dt) {
     if (d.hurt && d.v.lengthSq() > 25) { // pedaço em alta velocidade acertando veículo ou prédio
       const p = d.m.position;
       if (player && player.alive && p.distanceTo(centerOf(player, _e)) < player.radius + .8) { damagePlayer(d.hurt); d.hurt = 0; }
-      else for (const b of buildings) if (b.alive && Math.hypot(p.x - b.pos.x, p.z - b.pos.z) < b.radius && p.y < b.pos.y + b.height * .5) { damageBuilding(b, d.hurt, p.clone()); d.hurt = 0; break; }
+      else for (const b of buildings) if (b.alive && Math.hypot(p.x - b.pos.x, p.z - b.pos.z) < b.radius && p.y < b.pos.y + b.height * .5) { G.dmgTag = 'estilhaco'; damageBuilding(b, d.hurt, p.clone()); G.dmgTag = null; d.hurt = 0; break; }
     }
     if (d.life <= 0) { scene.remove(d.m); if (d.own) disposeDeep(d.m); debris.splice(i, 1); }
   }
@@ -2623,6 +2623,8 @@ function damageBuilding(b, d, from, raw) {
   if (d <= 0) return;
   if (!raw) d /= Math.sqrt(b.res || 1);
   if (!b.alive) { knockWalls(b, from || b.pos, d); return; }
+  if (!b.civil && (G.curSrc === 'sup' || /_ia_batendo$/.test(G.dmgTag || ''))) d *= .15; // aliados com IA: quase não ferem a própria base
+  { const k = G.curSrc === 'sup' ? 'ia_' + G.curSrcV + '_' + G.curKind : G.curOwner === 'e' ? 'inimigo' : G.curOwner === 'p' ? 'jogador' : (G.dmgTag || 'outro'); (G.bdmg ||= {})[k] = Math.round(((G.bdmg[k] || 0) + Math.min(d, b.hp)) * 10) / 10; }
   if (!b.stage && b.stage !== 0) prepBuilding(b);
   b.hp -= d;
   if (b.hp > 0) punchHole(b, d, from);
@@ -3116,7 +3118,11 @@ addEventListener('input', e => {
 });
 setTimeout(renderDiff, 0);
 // auxiliares seguram o tiro quando já passaram da meta (a não ser que a base esteja em perigo)
-function allyHold() { return !AIM.on && G.kills >= 4 && (G.supKills || 0) / G.kills > DIFF.ally + .06 && baseIntegrity() > .35; }
+function allyHold(e) { // nunca segura o tiro contra quem está atacando a base de perto, nem com a base abaixo de 75%
+  if (AIM.on || G.kills < 4 || baseIntegrity() < .75) return false;
+  if (e && Math.hypot(e.pos.x, e.pos.z) < 170) return false;
+  return (G.supKills || 0) / G.kills > DIFF.ally + .06;
+}
 function aiShare() { const k = G.kills || 0; return k ? ((G.supKills || 0) + (G.botKills || 0)) / k : 0; }
 function aiHold() { return AIM.on && G.kills >= 3 && aiShare() > AIM.target + .03; }
 function setAiMode(on) {
@@ -3381,7 +3387,8 @@ function exportTele() {
 const AI_EFF = { turret: 1, tank: .6, heli: .55 }; // a torreta é a melhor defesa da base
 function aiVehicles() {
   const m = G.mission; if (!m) return [];
-  return vehicles.filter(v => v !== player && v.alive && (m.remote || m.support === v.kind || AIM.on));
+  // todo veículo que o jogador não está pilotando luta com IA (defende a base), em qualquer fase com mais de um veículo
+  return vehicles.filter(v => v !== player && v.alive && (m.remote || m.support === v.kind || AIM.on || (m.vehicles && m.vehicles.length > 1)));
 }
 function supportVehicle() { const l = aiVehicles(); return l.find(v => v.cls === 'turret') || l[0] || null; }
 // a linha de tiro passa por algum prédio da base? (não atira através das próprias construções)
@@ -3406,7 +3413,7 @@ function supportStep(v, dt) {
   // controle de participação: mira em 40% dos abates
   s.adj -= dt;
   if (s.adj <= 0) { s.adj = 3; const tot = G.kills; if (AIM.on) { if (tot >= 3) s.skill = clamp(s.skill + (AIM.target - aiShare()) * .8, .2, 2.2); }
-    else if (tot >= 3) { const share = (G.supKills || 0) / tot; s.skill = clamp(s.skill + (DIFF.ally - share) * 1.2, .25, .9 + DIFF.ally * 1.6); } }
+    else if (tot >= 3) { const share = (G.supKills || 0) / tot; s.skill = clamp(s.skill + (DIFF.ally - share) * 1.2, baseIntegrity() < .8 ? .8 : .25, .9 + DIFF.ally * 1.6); } }
   const sk = s.skill, skE = Math.min(1, sk);
   const gp = _g.copy(v.pos); gp.y += v.def.cam.pivot;
   const rAir = (340 + 200 * sk) * (.6 + .4 * eff), rGround = (190 + 110 * sk) * (.6 + .4 * eff);
@@ -3416,10 +3423,13 @@ function supportStep(v, dt) {
     let best = null, bs = Infinity;
     for (const e of enemies) {
       if (!e.alive || e.dying || !e.hostile) continue;
-      const d = e.pos.distanceTo(gp), R0 = e.def.air ? rAir : rGround; if (d > R0) continue;
+      const objT = e.kind === 'dropship' || e.boss, d = e.pos.distanceTo(gp), R0 = (e.def.air ? rAir : rGround) * (objT ? 1.8 : 1); if (d > R0) continue;
       if (e !== s.tgt && shotHitsBase(gp, e.pos)) continue; // inimigo atrás/dentro da base: a linha de tiro atingiria os prédios
       // ameaça: drone mergulhando > perto da base > bombardeiro > resto
       let sc = d / R0; if (e.kind === 'drone' && e.diving) sc -= 1; if (e.kind === 'bomber') sc -= .3; if (e === s.tgt) sc -= .15;
+      const dBase = Math.hypot(e.pos.x, e.pos.z);
+      if (dBase < 170) sc -= .8 * (1 - dBase / 170) + .3; // DEFESA DA BASE primeiro: quem está chegando nos prédios
+      if (objT) sc -= .2; // objetivo da fase (nave-matriz): alvo quando a base não está sendo atacada de perto
       if (sc < bs) { bs = sc; best = e; }
     }
     s.tgt = best;
@@ -3450,7 +3460,7 @@ function supportStep(v, dt) {
   const over = _g2.copy(e.pos).sub(mz).setLength(e.pos.distanceTo(mz) + 45).add(mz);
   const blockedShot = shotHitsBase(mz, e.pos) || (!e.def.air || e.pos.y - heightAt(e.pos.x, e.pos.z) < 25) && shotHitsBase(mz, over) || (w0s > 0 && nearBase(e.pos, w0s + 2)) || (!e.def.air && nearBase(e.pos, 1.5) && mz.y < e.pos.y + 6); s.blocked = blockedShot ? (s.blocked || 0) + dt : 0; s.blockDir = blockedShot ? e.pos : null;
   if (blockedShot) s.re = Math.min(s.re, .1); // procura outro alvo logo
-  const firing = off < 3 * DEG && s.rest <= 0 && v.overT <= 0 && !blockedShot && !aiHold() && !allyHold();
+  const firing = off < 3 * DEG && s.rest <= 0 && v.overT <= 0 && !blockedShot && !aiHold() && !allyHold(e);
   if (firing) {
     v.heat += dt; s.burst += dt;
     if (v.cool[0] <= 0) { v.cool[0] = 1 / (w0.rate * (.4 + .5 * sk) * eff); supFire(v, 0, null); }
@@ -3458,7 +3468,7 @@ function supportStep(v, dt) {
   } else v.heat = Math.max(0, v.heat - dt * 1.5);
   // SAM contra alvos aéreos resistentes ou drones mergulhando
   s.mT -= dt;
-  if (s.mT <= 0 && !aiHold() && !allyHold() && (!blockedShot || s.blocked > .6) && !nearBase(e.pos, (v.def.weapons[1].splash || 0) + 3) && (e.def.air || v.cls !== 'turret') && (e.maxHp >= 60 || e.diving) && v.ammo[1] > 0 && off < 12 * DEG && v.cool[1] <= 0) { supFire(v, 1, e); s.mT = (5.5 - 3 * sk) / eff; v.cool[1] = 1 / v.def.weapons[1].rate; }
+  if (s.mT <= 0 && !aiHold() && !allyHold(e) && (!blockedShot || s.blocked > .6) && !nearBase(e.pos, (v.def.weapons[1].splash || 0) + 3) && (e.def.air || v.cls !== 'turret') && (e.maxHp >= 60 || e.diving) && v.ammo[1] > 0 && off < 12 * DEG && v.cool[1] <= 0) { supFire(v, 1, e); s.mT = (5.5 - 3 * sk) / eff; v.cool[1] = 1 / v.def.weapons[1].rate; }
 }
 // ---------- esquiva do helicóptero da IA
 // Vê os tiros inimigos que vêm na direção dele, espera um tempo de reação (menor quanto melhor o jogador joga
@@ -3624,7 +3634,7 @@ function updateCollisions(dt) {
       const dx = e.pos.x - b.pos.x, dz = e.pos.z - b.pos.z, hd = Math.hypot(dx, dz);
       if (hd > b.radius + er * .5 || e.pos.y > b.pos.y + b.height * .5 + er * .3) continue;
       const vn = Math.max(3, e.vel.length() * .8), E = impactEnergy(Infinity, e.def.mass, vn), dmg = E / J_PER_HP;
-      damageBuilding(b, dmg, e.pos.clone()); hurtEnemy(e, dmg);
+      G.dmgTag = 'inimigo_batendo'; damageBuilding(b, dmg, e.pos.clone()); G.dmgTag = null; hurtEnemy(e, dmg);
       collisionFx(_c.copy(e.pos), E, _b.set(dx / (hd || 1), 0, dz / (hd || 1)));
       if (e.alive && !e.dying) { e.pos.x = b.pos.x + dx / (hd || 1) * (b.radius + er * .5 + .5); e.vel.multiplyScalar(-.3); e.vel.y = Math.abs(e.vel.y) + 5; }
       break;
@@ -3644,7 +3654,7 @@ function vehBuildingHit(v, b, n) {
     // tanque de 55 t: dano direto na parede de 1% a 100% da estrutura, conforme a velocidade e o material
     const frac = clamp(Math.pow(vn / TANK.fwd, 2) * 1.25 / (b.res || 1), .01, 1);
     const at = _c.copy(v.pos).addScaledVector(n, -v.radius).setY(v.pos.y + 2);
-    damageBuilding(b, b.maxHp * frac + .01, at.clone(), true);
+    G.dmgTag = 'tanque_' + (v === player ? 'jogador' : 'ia') + '_batendo'; damageBuilding(b, b.maxHp * frac + .01, at.clone(), true); G.dmgTag = null;
     paperBurst(at, Math.round(6 + frac * 40), b.hex || '#b9b2a4', 2 + frac * 4, 1 + frac * 2, .1);
     const E = impactEnergy(v.def.mass, Infinity, vn);
     collisionFx(at, E, n); G.shake += .4 + frac * 1.6;
@@ -3654,7 +3664,7 @@ function vehBuildingHit(v, b, n) {
     return;
   }
   const E = impactEnergy(v.def.mass, Infinity, vn), dmg = E / J_PER_HP;
-  hurtVehicle(v, dmg); damageBuilding(b, dmg, v.pos.clone());
+  hurtVehicle(v, dmg); G.dmgTag = v.kind + (v === player ? '_jogador' : '_ia') + '_batendo'; damageBuilding(b, dmg, v.pos.clone()); G.dmgTag = null;
   collisionFx(_c.copy(v.pos).addScaledVector(n, -v.radius).setY(v.pos.y + 2), E, n);
   if (v.cls === 'tank') v.speed *= -.25; else v.vel.addScaledVector(n, vn * 1.3);
 }
@@ -3729,6 +3739,35 @@ function nextTarget() {
     if (s < bs) { bs = s; best = e; }
   }
   return best;
+}
+// MARCAÇÃO AZUL: colchetes azuis nos veículos amigos e etiqueta com vida em cada estrutura da base
+const MARKS = []; const _mk = new THREE.Vector3();
+function markEl(i) {
+  let el = MARKS[i]; if (el) return el;
+  el = document.createElement('div');
+  el.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:4;font:600 10px system-ui;color:#cfe6ff;text-shadow:0 0 3px #000;text-align:center;white-space:nowrap;will-change:transform';
+  el.innerHTML = '<div class="mkBox" style="margin:0 auto;border:2px solid #4aa3ff;border-radius:3px;box-shadow:0 0 6px #2a7fff99"></div><div class="mkTxt" style="margin-top:2px"></div>'
+    + '<div style="width:46px;height:3px;margin:1px auto 0;background:#0009"><div class="mkBar" style="height:100%;background:#4aa3ff"></div></div>';
+  document.body.appendChild(el); return (MARKS[i] = el);
+}
+function updateMarks() {
+  let n = 0;
+  const show = (pos, rad, label, f, isVeh) => {
+    _mk.copy(pos).project(camera); if (_mk.z > 1 || Math.abs(_mk.x) > 1.05 || Math.abs(_mk.y) > 1.05) return;
+    const d = camera.position.distanceTo(pos); if (d < 6) return;
+    const x = (_mk.x * .5 + .5) * innerWidth, y = (.5 - _mk.y * .5) * innerHeight;
+    const px = clamp(rad / d * innerHeight * 1.1, isVeh ? 14 : 10, 120);
+    const el = markEl(n++), box = el.firstChild;
+    el.style.display = ''; el.style.transform = 'translate(' + (x - 40) + 'px,' + (y - px / 2) + 'px)'; el.style.width = '80px';
+    box.style.width = px + 'px'; box.style.height = px + 'px'; box.style.display = isVeh ? '' : 'none';
+    el.children[1].textContent = label + ' · ' + Math.ceil(f * 100) + '%';
+    const bar = el.children[2].firstChild; bar.style.width = (f * 100) + '%'; bar.style.background = f > .5 ? '#4aa3ff' : f > .25 ? '#ffc14a' : '#ff5a4a';
+  };
+  if (G.state === 'play' && S.allyMarks !== false) {
+    for (const v of vehicles) if (v !== player && v.alive) show(_mk.copy(v.pos).setY(v.pos.y + v.def.cam.pivot * .6), (v.radius || 4) * 1.6, v.def.name, v.hp / v.maxHp, true);
+    for (const b of buildings) if (!b.civil && b.alive) { const top = bY(b) + b.height * (b.mesh ? b.mesh.scale.y : 1) + 2; show(_mk.set(b.pos.x, top, b.pos.z), b.radius, b.name, Math.max(0, b.hp) / b.maxHp, false); }
+  }
+  for (let i = n; i < MARKS.length; i++) MARKS[i].style.display = 'none';
 }
 function updateNextArrow() {
   let el = $('nextArrow');
@@ -3963,7 +4002,7 @@ const MISSIONS = [
       { at: 'clear', delay: 4, spawn: { crawler: 3, fighter: 2, drone: { n: 3, far: true } }, msg: 'Rastejadores e drones por vários lados!' },
       { at: 'clear', delay: 4, spawn: { bomber: 2, fighter: 3, buggy: 3 }, armored: true, msg: 'Ataque total! Bombardeiros blindados!' }],
     hints: [{ t: 1, txt: 'Decolar: roda do mouse para CIMA (cada clique sobe 8 m; ele mantém a altura sozinho). W/A/S/D ou setas andam para onde a câmera olha, e o mouse só mira. Shift dá turbo.' }, { t: 10, txt: 'Foguetes: segure o clique direito sobre o alvo para travar e solte para disparar. Eles perseguem o alvo.' }, { t: 25, txt: 'Bombardeiros aguentam muito dano. Use os foguetes e ataque por trás. F troca de veículo.' }] },
-  { id: 't5', title: 'A Matriz', vehicles: ['turret', 'tank', 'heli'], preset: 'Crepúsculo vermelho', heat: .7, dirs: 3, airDirs: 3,
+  { id: 't5', title: 'A Matriz', vehicles: ['turret', 'tank', 'heli'], preset: 'Crepúsculo vermelho', heat: .6, dirs: 3, airDirs: 3,
     brief: 'Uma nave-matriz Ossari pairou sobre o vale e está desembarcando tropas. Todos os veículos da base estão liberados. Troque entre eles com F e derrube a matriz antes do anoitecer.',
     objectives: [{ type: 'kill', what: 'dropship', n: 1, label: 'Destrua a nave-matriz Ossari' }, { type: 'protect', min: .3, label: 'Mantenha a base acima de 30%' }],
     waves: [{ at: 3, spawn: { dropship: 1, fighter: 3 }, sky: 'Invasão violeta', skySec: 14, msg: 'Assinatura gigante entrando na atmosfera!' },
@@ -4694,6 +4733,7 @@ function buildGui() {
   f6.add(S, 'ownFx', 0, 1, .05).name('Fumaça/fogo do meu veículo (opacidade)').onChange(on);
   const f7 = gui.addFolder('Controles'); f7.close();
   f7.add(S, 'nextArrow').name('Seta do próximo alvo');
+  f7.add(S, 'allyMarks').name('Marcar amigos e base (azul)');
   f7.add(S, 'gunAssist', 0, 15, .5).name('Metralhadora: cone perseguidor (°)');
   f7.add(S, 'gunSeek', 0, 10, .1).name('Metralhadora: correção em voo');
   f7.add(S, 'ctrl', ['Fácil', 'Clássico']).name('Modo de controle').onChange(() => { on(); syncCtrlUi(); });
@@ -4862,7 +4902,7 @@ function frame() {
   if (running && AIM.on && AIM.speed > 1) simStep(Math.round((AIM.speed - 1) * Math.max(1, dt * 30)));
   if ((G.aiPT = (G.aiPT || 0) + 1) % 20 === 0) renderAiPanel(true);
   if (G.state === 'play' && !G.paused) approachAlerts(dt);
-  updateAiBeams(); updateNextArrow();
+  updateAiBeams(); updateNextArrow(); updateMarks();
   if (G.state === 'play' && player && player.alive && S.gunAssist > 0 && player.def.weapons.some(w => w.kind === 'bullet')) { // cruz fica vermelha e se fecha: rajada vai perseguir
     const on = !!gunAssistTarget(camera.position, 600, player.vel); if (on !== G.magOn) { G.magOn = on; $('cross').classList.toggle('mag', on); } }
   if (running) {
