@@ -168,6 +168,7 @@ const _sd = new THREE.Vector3();
 const starPass = new StarPass();
 composer.addPass(starPass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.6, 0.45, 0.9);
+bloom.compositeMaterial.uniforms.bloomFactors.value = [1.0, .85, .55, .16, .03]; // mips baixos quase sem peso: borrão redondo, não quadrado
 // pontos muito brilhantes viravam um QUADRADO no bloom (o desfoque separável é cortado num raio fixo):
 // comprime o brilho que entra no bloom (compressão suave, sem teto duro) — a luz continua forte, o borrão fica redondo
 { const hp = bloom.materialHighPassFilter; hp.fragmentShader = hp.fragmentShader.replace(/gl_FragColor = mix\( outputColor, texel, alpha \);/,
@@ -206,7 +207,7 @@ scene.add(ambient, hemi, sun, sun.target);
 const sunDir = V3(0, 1, 0);
 // luzes coloridas da base (tonalidades diferentes)
 const COLOR_LIGHTS = [];
-for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffffff, 0, 240, 1.25); l.shadow.mapSize.set(512, 512); l.shadow.bias = -0.003; l.shadow.normalBias = .4; l.shadow.camera.near = .5; l.shadow.camera.far = 240; l.shadow.radius = 3; l.shadow.autoUpdate = false; l.shadow.needsUpdate = true; scene.add(l); COLOR_LIGHTS.push(l); }
+for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffffff, 0, 240, 2); /* queda física 1/d² (como o farol da torre) */ l.shadow.mapSize.set(768, 768); l.shadow.bias = -0.003; l.shadow.normalBias = .4; l.shadow.camera.near = .5; l.shadow.camera.far = 240; l.shadow.radius = 3; l.shadow.autoUpdate = false; l.shadow.needsUpdate = true; scene.add(l); COLOR_LIGHTS.push(l); }
 const COLOR_POS = [[-60, 18, -60], [70, 16, -40], [60, 14, 70], [-70, 16, 50]];
 // farol do veículo
 const spot = new THREE.SpotLight(0xfff2dd, 0, 420, 0.32, 0.45, 1.6);
@@ -225,7 +226,7 @@ const DEFAULT_GFX = {
   preset: 'Meio-dia', missionLighting: true, autoQ: true, photo: null, pbr: true, clouds: .75, groundK: 1.9,
   tint: '#ffffff', tintAmt: 0, saturation: 1.0, contrast: 1.0, brightness: 0, posterize: 0, dither: .6, vignette: .35, scanlines: 0, pixelated: false,
   cl1: '#ff3cc8', cl2: '#38e0ff', cl3: '#6cff4a', cl4: '#ff8a1e', colorLights: true, colorLightInt: 0, haloSize: 120, haloStrength: .7,
-  colorShadows: false, lampInt: 90, lampShadows: false,
+  colorShadows: true, lampInt: 90, lampShadows: false,
   headlights: true, headInt: 1800, headShadows: true, towerLight: true, towerInt: 14000, towerShadows: true, beams: .3, ao: false, aoStrength: 1, aoRadius: 6, shadowDark: .45, contactShadows: .75,
   baseColor: '#9fb4d8', baseInt: 0.35, skyLight: '#bcd7ff', groundLight: '#5a4a35', hemiInt: 0.9,
   sunColor: '#fff0d8', sunInt: 3.0, sunAz: 140, sunEl: 50,
@@ -284,6 +285,7 @@ const PRESETS = {
 const KEEP_KEYS = ['envInt', 'camFill', 'starIso', 'starIrreg', 'plasmaFx', 'allyMarks', 'nextArrow', 'gunAssist', 'gunSeek', 'flareBoom', 'turretEdge', 'edgeBand', 'edgeSpeed', 'flares', 'flareSize', 'flareStrength', 'flareTwinkle', 'flareSpin', 'starExtra', 'starSpin', 'starTwinkle', 'starCenter', 'starFx', 'starRays', 'starAngle', 'starLen', 'starStrength', 'starThr', 'starDisp', 'particles', 'sens', 'invertY', 'missionLighting', 'shadows', 'searchShadow', 'ctrl', 'aimAssist', 'padSens', 'wheelSens', 'ownFx', 'heliCam', 'mouseMode', 'cursorTurn', 'pbr', 'autoQ', 'groundK'];
 const easy = () => S.ctrl !== 'Clássico';
 const S = Object.assign({}, DEFAULT_GFX, PRESETS['Noite Ossari (retrô)'], { preset: 'Noite Ossari (retrô)' }, store.get('ch_gfx8', {}));
+if (!store.get('ch_light7')) { S.colorShadows = true; store.set('ch_light7', 1); }
 if (!store.get('ch_starv6')) { Object.assign(S, { starFx: false, flares: true, flareSize: .95, flareStrength: .6 }); store.set('ch_starv6', 1); } // estrelas direcionais por luz (filtro de tela desligado)
 
 // céu
@@ -600,30 +602,37 @@ const COLOR_HALOS = [], LAMPS = [], VEH_LIGHTS = [], LAMP_HEADS = [];
 // profundidade: some atrás de prédios/veículos e não cobre o que está na frente. Só aparece quando a luz aponta para a
 // câmera (faróis, holofote, postes voltados para baixo/dentro) e gira conforme o ângulo entre a luz e a câmera.
 const FLARE_TEX = [];
-function makeFlareTex(seed, extra) {
+// Como a estrela se forma na foto: difração nas lâminas do diafragma. N lâminas -> N pontas (par) ou 2N (ímpar);
+// o comprimento das pontas cresce com o brilho que chega na lente; luz fraca/distante = poucas pontas curtas,
+// luz forte = pontas longas + raios finos secundários + leve arco-íris nas pontas. Três níveis (tier) por brilho.
+function makeFlareTex(seed, extra, tier = 1) {
   let s = seed * 9301 + 49297; const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
   const N = 512, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d'); const C0 = N / 2;
   g.globalCompositeOperation = 'lighter';
   const ray = (ang, len, w, a0) => {
     g.save(); g.translate(C0, C0); g.rotate(ang);
     const gr = g.createLinearGradient(0, 0, len, 0);
-    gr.addColorStop(0, `rgba(255,255,255,${a0})`); gr.addColorStop(.15, `rgba(255,255,255,${a0 * .6})`); gr.addColorStop(.5, `rgba(255,255,255,${a0 * .2})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    gr.addColorStop(0, `rgba(255,255,255,${a0})`); gr.addColorStop(.15, `rgba(255,255,255,${a0 * .6})`); gr.addColorStop(.5, `rgba(255,255,255,${a0 * .2})`);
+    if (tier === 2) { gr.addColorStop(.68, `rgba(150,200,255,${a0 * .14})`); gr.addColorStop(.84, `rgba(255,170,140,${a0 * .08})`); } // dispersão: arco-íris fraco nas pontas
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
     // base GROSSA e ponta FINA: a largura cai rápido perto do centro e vira um fio até a ponta
     g.fillStyle = gr; g.beginPath(); g.moveTo(0, -w); g.bezierCurveTo(len * .08, -w * .55, len * .22, -w * .1, len, 0); g.bezierCurveTo(len * .22, w * .1, len * .08, w * .55, 0, w); g.closePath(); g.fill(); g.restore();
   };
-  const n = 6, rot = rnd() * TAU;
+  const n = tier === 0 ? 4 : 6, rot = rnd() * TAU, L0 = [.32, .55, .72][tier], L1 = [.18, .45, .28][tier];
   for (let k = 0; k < n; k++) {
     const ang = rot + k * TAU / n + (rnd() - .5) * 26 * DEG;           // ângulos livres, não retos
-    ray(ang, C0 * (.55 + rnd() * .45), 13 + rnd() * 8, .5 + rnd() * .15);
-    if (rnd() < .5) ray(ang + (rnd() - .5) * 8 * DEG, C0 * (.25 + rnd() * .2), 5 + rnd() * 3, .35); // raio fino secundário
+    ray(ang, C0 * (L0 + rnd() * L1), (tier === 0 ? 9 : 13) + rnd() * 8, .7 + rnd() * .15);
+    if (tier > 0 && rnd() < (tier === 2 ? .9 : .5)) ray(ang + (rnd() - .5) * 8 * DEG, C0 * (.25 + rnd() * .2), 5 + rnd() * 3, .35); // raio fino secundário
   }
-  if (extra) for (const off of [0, Math.PI]) ray(rot + TAU / 12 + off + (rnd() - .5) * 10 * DEG, C0 * (.35 + rnd() * .2), 3, .45); // 2 pontas extras curtas
+  if (tier === 2) for (let k = 0; k < 14; k++) ray(rnd() * TAU, C0 * (.15 + rnd() * .3), 1.5 + rnd() * 1.5, .22); // fios finos de difração
+  if (extra && tier > 0) for (const off of [0, Math.PI]) ray(rot + TAU / 12 + off + (rnd() - .5) * 10 * DEG, C0 * (.35 + rnd() * .2), 3, .45); // 2 pontas extras curtas
   // núcleo gordo e suave (sem disco branco sólido)
   const cg = g.createRadialGradient(C0, C0, 0, C0, C0, 64); cg.addColorStop(0, 'rgba(255,255,255,.3)'); cg.addColorStop(.4, 'rgba(255,255,255,.1)'); cg.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = cg; g.fillRect(C0 - 64, C0 - 64, 128, 128);
   const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 4; return tx;
 }
-for (let i = 0; i < 10; i++) FLARE_TEX.push(makeFlareTex(i + 1, i % 3 === 2));
+for (let i = 0; i < 10; i++) FLARE_TEX.push(makeFlareTex(i + 1, i % 3 === 2, 2));
+const FLARE_TIERS = [0, 1, 2].map(tr => Array.from({ length: 6 }, (_, i) => makeFlareTex(i * 7 + tr * 31 + 3, i % 3 === 2, tr)));
 const FLARES = []; let FLARES_DIRTY = true;
 function addFlare(o) {
   const mat = new THREE.SpriteMaterial({ map: FLARE_TEX[FLARES.length % FLARE_TEX.length], color: new THREE.Color(o.color || '#ffffff').multiplyScalar(1.8), transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, sizeAttenuation: false, fog: false, opacity: 0 });
@@ -634,10 +643,11 @@ function clearFlares() { for (const f of FLARES) { scene.remove(f.sp); f.sp.mate
 function buildFlares() {
   clearFlares(); FLARES_DIRTY = false;
   for (const h of LAMP_HEADS) { const a = h.a; addFlare({ color: '#ffd9a8', pos: o => h.g.localToWorld(o.set(0, 8.95, 0)), dir: o => o.set(-Math.cos(a) * .35, -1, -Math.sin(a) * .35).normalize(), c0: Math.cos(150 * DEG), c1: Math.cos(65 * DEG), kMin: .12, alive: () => h.prop.alive && h.g.parent && S.lampInt > 0, size: .14 }); }
-  COLOR_LIGHTS.forEach((l, i) => addFlare({ color: '#' + l.color.getHexString(), live: l, pos: o => o.copy(l.position), dir: null, alive: () => !l.userData.dead && l.intensity > 0, size: .12, str: .5 }));
+  COLOR_LIGHTS.forEach((l, i) => addFlare({ color: '#' + l.color.getHexString(), live: l, pos: o => o.copy(l.position), dir: null, alive: () => !l.userData.dead && l.intensity > 0, size: .22, str: 1.8 })); // irradia para todos os lados: sempre estrela
+  scene.traverse(o => { if (o.userData.flareOmni) addFlare({ color: o.userData.flareOmni, pos: v => o.getWorldPosition(v), dir: null, alive: () => o.visible && !!o.parent, size: .2, str: 1.8 }); });
   for (let k = 0; k < 8; k++) addFlare({ color: '#cfa8ff', ship: k, pos: o => { const e = SHIP_FL[k]; return o.copy(e.pos).addScaledVector(shipBack(e, _fl3), e.radius * .8); },
     dir: o => shipBack(SHIP_FL[k], o), alive: () => { const e = SHIP_FL[k]; return !!e && e.alive && !e.dying; },
-    c0: Math.cos(40 * DEG), c1: Math.cos(14 * DEG), size: .13, str: 1.3 });   // só de trás (cone de ~40°)
+    c0: Math.cos(40 * DEG), c1: Math.cos(14 * DEG), size: .3, str: 2.6 });   // só de trás (cone de ~40°)
   for (const h of VEH_LIGHTS) addFlare({ color: '#fff2dc', live: h.L, pos: o => h.L.getWorldPosition(o), dir: o => { h.L.target.getWorldPosition(_fl2); return o.copy(_fl2).sub(h.L.getWorldPosition(_fl3)).normalize(); }, c0: Math.cos(Math.min(2.4, h.L.angle * 4)), c1: Math.cos(h.L.angle * 1.3), kMin: .1, alive: () => !h.dead && h.L.intensity > 0 && h.v !== player, size: h.kind === 'tower' ? .24 : .12 }); // as do próprio veículo não (ficariam coladas na câmera)
 }
 const _fl1 = new THREE.Vector3(), _fl2 = new THREE.Vector3(), _fl3 = new THREE.Vector3(), _fl4 = new THREE.Vector3(), _fl5 = new THREE.Vector3();
@@ -672,9 +682,13 @@ function updateFlares() {
     sp.position.copy(p).addScaledVector(toC, .7);                            // um pouco à frente da lâmpada (não corta no próprio poste)
     const tw = 1 - S.flareTwinkle * .5 * (1 + Math.sin(tm * f.fq + f.ph)) * (.6 + .4 * Math.sin(tm * f.fq * 2.3 + f.ph));
     const df = clamp(Math.sqrt(90 / Math.max(dist, 1)), .55, 1.3);
+    // nível da estrela pelo brilho que chega na câmera (ângulo do facho × distância), com histerese
+    const br = k * f.str * df, tr = f.tier ?? 1;
+    const nt = br > (tr === 2 ? 1.3 : 1.6) ? 2 : br > (tr >= 1 ? .55 : .75) ? 1 : 0;
+    if (nt !== f.tier) { f.tier = nt; sp.material.map = FLARE_TIERS[nt][(f.var ??= Math.floor(Math.random() * 6))]; }
     const s = f.size * S.flareSize * df * (.75 + .25 * k) * tw;
-    sp.scale.set(s, s, 1);
-    sp.material.opacity = clamp(k * f.str * S.flareStrength * (.65 + .35 * tw), 0, .7);
+    sp.scale.set(s, s * (.72 + .28 * k), 1); // vista de lado: estrela achatada
+    sp.material.opacity = clamp(k * f.str * S.flareStrength * (.65 + .35 * tw), 0, .85);
     // gira conforme o ângulo de visão da luz (guinada/inclinação relativas) — como um flash de verdade
     const az = Math.atan2(toC.x, toC.z), el = Math.asin(clamp(toC.y, -1, 1));
     sp.material.rotation = f.rot0 + (az * .9 + el * 1.3 + Math.log(1 + dist) * .45) * S.flareSpin; // gira com o ângulo E a distância de onde é vista
@@ -1275,9 +1289,9 @@ function buildBase(R) {
     const h = halo(new THREE.Color('#fff'), 16, 0, p[1] + .6, 0); // brilho só no ar, em volta da lâmpada
     // luz no chão com queda física: E(r) = I·cosθ/d² = I·h/(h²+r²)^1.5 — mancha deitada no piso, sem atravessar o relevo
     const pool = new THREE.Mesh(new THREE.CircleGeometry(1, 48), new THREE.MeshBasicMaterial({ map: LIGHT_POOL_TEX, color: '#fff', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, fog: true }));
-    pool.rotation.x = -Math.PI / 2; pool.position.set(0, .12, 0); pool.scale.setScalar(p[1] * 4.5); pool.renderOrder = 1; pool.userData.noShadow = true; pg.add(pool); h.userData.pool = pool;
+    pool.rotation.x = -Math.PI / 2; pool.position.set(0, .12, 0); pool.scale.setScalar(p[1] * 4.5); pool.renderOrder = 1; pool.userData.noShadow = true; pool.visible = false; h.userData.pool = null; // luz real ilumina o chão (com sombras); sem mancha pintada
     const st = starSprite('#ffffff', 6, 0, p[1] + .6, 0); st.material = st.material.clone(); st.material.userData.shared = false;
-    pg.add(bulb, h, st); world.add(pg); COLOR_HALOS.push([bulb, h, st]);
+    st.visible = false; pg.add(bulb, h); world.add(pg); COLOR_HALOS.push([bulb, h, null]);
     addProp('pole', p[0], p[2], .8, p[1], 35, [pg], { glow: [bulb, h], light: COLOR_LIGHTS[i] });
   });
   updateHalos();
@@ -1291,7 +1305,7 @@ function buildBase(R) {
     g.add(rbox(7, 5, 3, 1.2, M.dark, 0, 2.5, 10.4));
     const t = lathe([[0, 0], [3.6, 0], [2.4, 19], [4.6, 21], [4.8, 24], [3, 25.5], [0, 26]], 24, M.concrete, -11, 0, -3); g.add(t);
     g.add(mesh(new THREE.TorusGeometry(4.75, .4, 6, 32), M.win, -11, 22.6, -3).rotateX(Math.PI / 2));
-    g.add(cyl(.2, .2, 10, 6, M.metal, -11, 31, -3), mesh(new THREE.SphereGeometry(.45, 10, 8), M.redLamp, -11, 36.2, -3), halo(new THREE.Color(.9, .08, .05), 22, -11, 36.2, -3));
+    g.add(cyl(.2, .2, 10, 6, M.metal, -11, 31, -3), mesh(new THREE.SphereGeometry(.45, 10, 8), M.redLamp, -11, 36.2, -3), Object.assign(halo(new THREE.Color(.9, .08, .05), 22, -11, 36.2, -3), { userData: { flareOmni: '#ff4a30' } }));
     return g;
   }), ccRooms());
   // radar
@@ -1370,7 +1384,7 @@ function updateHalos() {
   COLOR_HALOS.forEach(([b, h], i) => {
     const c = new THREE.Color(S['cl' + (i + 1)]);
     b.material.color.copy(c).multiplyScalar(S.colorLights ? 1.6 : .15);
-    h.material.color.copy(c).multiplyScalar(S.colorLights ? S.haloStrength : 0); h.scale.setScalar(Math.min(26, S.haloSize * .15));
+    h.material.color.copy(c).multiplyScalar(S.colorLights ? S.haloStrength * .45 : 0); h.scale.setScalar(Math.min(9, S.haloSize * .07)); // brilho pequeno só no ar
     const pool = h.userData.pool; if (pool) { pool.material.color.copy(c).multiplyScalar(S.colorLights ? S.haloStrength * 1.6 : 0); pool.scale.setScalar(COLOR_POS[i][1] * 4.5 * S.haloSize / 120); }
     const dead = COLOR_LIGHTS[i] && COLOR_LIGHTS[i].userData.dead;
     h.visible = S.colorLights && !dead; b.visible = !dead; if (h.userData.pool) h.userData.pool.visible = h.visible;
@@ -4725,7 +4739,7 @@ function applyGfx() {
   grade.uniforms.contrast.value = S.contrast; grade.uniforms.bright.value = S.brightness; grade.uniforms.levels.value = S.posterize;
   grade.uniforms.dither.value = S.dither; grade.uniforms.vignette.value = S.vignette; grade.uniforms.scan.value = S.scanlines;
   canvas.style.imageRendering = S.pixelated ? 'pixelated' : 'auto';
-  COLOR_LIGHTS.forEach((l, i) => { const dead = l.userData.dead; l.color.set(S['cl' + (i + 1)]); l.intensity = S.colorLights && !dead ? S.colorLightInt : 0; l.castShadow = S.colorLights && S.colorShadows; });
+  COLOR_LIGHTS.forEach((l, i) => { const dead = l.userData.dead; l.color.set(S['cl' + (i + 1)]); l.intensity = S.colorLights && !dead ? S.colorLightInt * 9 : 0; l.castShadow = S.colorLights && S.colorShadows; });
   for (const L of LAMPS) { L.intensity = L.userData.dead ? 0 : S.lampInt; L.castShadow = S.lampShadows; }
   applyVehLights();
   M.blob.opacity = S.contactShadows;
