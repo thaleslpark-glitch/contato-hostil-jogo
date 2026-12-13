@@ -1612,8 +1612,8 @@ const VEH = {
               { name: 'Míssil perseguidor (canhão)', rate: .9, speed: 210, dmg: 150, splash: 11, ammo: 6, reload: 2.6, kind: 'missile', fromBarrel: true }] },
   heavy: { name: 'Tanque Pesado Mamute', cls: 'tank', mass: 95000, armor: .32, hp: 1150, radius: 5.4, cam: { dist: 18, height: 6, pivot: 3.4 },
     tune: { fwd: 15, back: 7, hullRate: 38 * DEG, hullRateClassic: 32 * DEG, turretRate: 42 * DEG, cannonRate: 30 * DEG, rwsRate: 120 * DEG },
-    weapons: [{ name: 'Canhão de impacto (explode na mira)', rate: .55, dmg: 210, splash: 11, range: 900, spread: 2.2, kind: 'blast' },
-              { name: 'Onda sônica', rate: .75, speed: 130, dmg: 95, splash: 20, ammo: 6, reload: 3, kind: 'sonic' }] },
+    weapons: [{ name: 'Canhão de impacto (explode na mira)', rate: .45, dmg: 260, splash: 36, blastR: 36, range: 900, spread: 2.2, kind: 'blast' },
+              { name: 'Onda sônica', rate: .75, speed: 130, dmg: 190, splash: 28, ammo: 6, reload: 3, kind: 'sonic' }] },
   heli: { name: 'Helicóptero Harpia', mass: 7000, hp: 280, radius: 5, cam: { dist: 19, height: 5, pivot: 1 },
     weapons: [{ name: 'Canhão 30mm', rate: 11, speed: 480, dmg: 11, spread: .9, kind: 'bullet' },
               { name: 'Foguetes perseguidores', rate: 3, speed: 200, dmg: 105, splash: 9, ammo: 16, reload: 2.2, kind: 'missile', seek: true }] },
@@ -1971,14 +1971,32 @@ function mkDrone() {
 }
 const POWERS = { repair: { col: [.6, 5, 1], txt: 'Reparo +35%' }, ammo: { col: [.6, 1.6, 5], txt: 'Mísseis recarregados' }, rapid: { col: [5, 3.6, .4], txt: 'Cadência dupla por 15 s' } };
 const TEMPL = {};
+// inimigos sofrem só ~55% da neblina: continuam visíveis de longe (silhueta escurecida em vez de sumir no horizonte)
+const ENEMY_FOG = .55;
+function enemyFogMat(m, mm) {
+  if (!m || m.isShaderMaterial) return m;
+  if (mm.has(m)) return mm.get(m);
+  const c = m.clone(); c.userData = Object.assign({}, m.userData);
+  c.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', `#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+  #else
+    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+  #endif
+  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor * ${ENEMY_FOG.toFixed(2)} );
+#endif`); };
+  c.customProgramCacheKey = () => 'enemyFog';
+  mm.set(m, c); return c;
+}
 function templates() {
   for (const [k, f] of Object.entries({ fighter: mkFighter, bomber: mkBomber, crawler: mkCrawler, buggy: mkBuggy, dropship: mkDropship, drone: mkDrone })) {
-    const t = f(); t.traverse(o => { if (o.isMesh) { o.castShadow = true; o.geometry.userData = {}; o.userData.shared = true; } }); TEMPL[k] = t;
+    const t = f(), mm = new Map();
+    t.traverse(o => { if (o.isMesh) { o.castShadow = true; o.geometry.userData = {}; o.userData.shared = true; o.material = Array.isArray(o.material) ? o.material.map(m => enemyFogMat(m, mm)) : enemyFogMat(o.material, mm); } }); TEMPL[k] = t;
   }
 }
 templates();
 const enemies = [];
-const MISSILE_RANGE = 2000, RADAR_RANGE = 2000; // mísseis perseguidores e radar: 2 km
+const MISSILE_RANGE = 2000, RADAR_RANGE = 2000, LOCK_RANGE = 1100; // mísseis perseguidores e radar: 2 km; travar míssil: até 1,1 km
 // raio de nascimento: ~1 km além do que a névoa deixa ver (ar até 2,5 km; chão até a borda do mapa)
 function visRange() { return clamp(1.6 / Math.max(S.fogDensity || .001, .0003), 500, 1500); }
 function spawnR(ground) { const r = visRange() + 1000; return ground ? Math.min(1240, r) : Math.min(2500, r); }
@@ -3450,7 +3468,10 @@ function buildBarricades(y) {
   // labirinto pós-apocalíptico: 3 anéis irregulares e desalinhados; as brechas de um anel NÃO ficam em frente às do próximo
   // (obriga a contornar), paredes radiais criam becos, e blocos soltos espalhados por fora. As saídas (lanes) cortam tudo.
   const B = barMats(), HP = 520;
-  const place = (style, x, z, ry) => { const g = mergeByMat(barricadePiece(style, B)); g.scale.set(1.55, 1.6, 1.55); g.position.set(x, y, z); g.rotation.y = ry; shadowAll(g); world.add(g);
+  const place = (style, x, z, ry) => {
+    // fora do platô o chão desce: acompanha o relevo e não põe nada dentro do lago (antes ficavam boiando na água)
+    const gh = heightAt(x, z); if (gh < region.water + 1.2) return;
+    const g = mergeByMat(barricadePiece(style, B)); g.scale.set(1.55, 1.6, 1.55); g.position.set(x, Math.abs(gh - y) < .05 ? y : gh - .35, z); g.rotation.y = ry; shadowAll(g); world.add(g);
     addProp('barrier', x, z, 2.4, 1.8, HP, [g], { hex: style === 1 ? '#222222' : style === 2 ? '#8c7b56' : style >= 3 && style <= 6 ? '#7a4424' : '#b5b2a8', solid: true }); };
   const exitClear = (a, w) => BASE_EXITS.some(x => Math.abs(angDiff(a, x)) < w);
   const RINGS = [ // raio, cobertura (fração de parede), deslocamento das brechas
@@ -3873,7 +3894,8 @@ function botStep(dt) {
   // tiro primário em rajadas (respeita o superaquecimento da torreta)
   BOT.burst = (BOT.burst + dt) % 1.6;
   const hot = v.cls === 'turret' && (v.heat || 0) > AA.heatMax * .75;
-  mouse.b0 = !!(fight && e && err < 4 * DEG && BOT.burst < 1.2 && !hot);
+  const w0b = v.def.weapons[0], nukeNear = w0b.kind === 'blast' && e && nearBase(e.pos, (w0b.blastR || 36) + 4); // Mamute: não detona em cima da base
+  mouse.b0 = !!(fight && e && err < 4 * DEG && BOT.burst < 1.2 && !hot && !nukeNear);
   // mísseis: segura até TRAVAR e solta (alvos grandes ou longe)
   const want = fight && e && (e.kind === 'bomber' || e.kind === 'dropship' || e.kind === 'fighter' || e.pos.distanceTo(v.pos) > 300);
   if (want && !G.locked && err < 6 * DEG) mouse.b2 = true; else if (G.locked && mouse.b2) mouse.b2 = false; else if (!want) mouse.b2 = false;
@@ -4557,20 +4579,71 @@ function novaBlast(v, w) {
 }
 // canhão de impacto: sem projétil — a explosão nasce na hora onde a mira toca (até o alcance), em área
 function blastShot(v, w, from) {
+  // canhão de impacto: o projétil não aparece — só a detonação no alvo, em forma de cogumelo
   const at = G.aimPoint.clone(); { const dd = at.distanceTo(from) * Math.tan(w.spread * DEG); at.x += rand(-dd, dd); at.z += rand(-dd, dd); at.y = Math.max(at.y, heightAt(at.x, at.z)); }
   if (at.distanceTo(from) > w.range) at.copy(from).add(_d.copy(G.aimPoint).sub(from).setLength(w.range));
-  explode(at, 2.4, { debris: true }); splash(at, w.splash, w.dmg, 'p'); G.shake += .9; sfx('cannon', 1.2); lensWave(at, 1.0, 1.1, .8);
-  // rastro de plasma instantâneo do cano ao ponto
-  const L = from.distanceTo(at), n = Math.min(40, L / 6);
-  for (let i = 0; i < n; i++) { const k = i / n; FIRE.spawn(from.x + (at.x - from.x) * k, from.y + (at.y - from.y) * k, from.z + (at.z - from.z) * k, 0, 0, 0, .12, .9, .2, 5, 3, 1.2, 2, .4, .1, 1, 0, 0); }
-  for (let i = 0; i < 12; i++) SMOKE.spawn(from.x, from.y, from.z, rand(-3, 3), rand(0, 3), rand(-3, 3), rand(1, 2), 1.2, 6, .5, .5, .5, .6, .6, .6, .5, 2, 1);
-  grabLight({ pos: from.clone() }, '#ffc070', 1800, .08); grabLight({ pos: at }, '#ffb060', 2600, .25);
-  // "O" de plasma roxo que sai do alvo (base de explosão nuclear, sem cogumelo) + nuvem de poeira alta que rola para fora
-  const gy = heightAt(at.x, at.z), gh = Math.max(gy, at.y - 3);
-  plasmaDisc(at, gh, 2.4); setTimeout(() => plasmaDisc(at, gh, 3.2), 90);
-  for (let i = 0; i < 36 * S.particles; i++) { const a = rand(0, TAU), r = rand(1, 4), sp = rand(9, 17);
-    SMOKE.spawn(at.x + Math.cos(a) * r, gh + rand(.5, 2), at.z + Math.sin(a) * r, Math.cos(a) * sp, rand(2.5, 6), Math.sin(a) * sp, rand(2.5, 4), rand(3, 5), rand(10, 16), .66, .58, .46, .72, .66, .56, .7, 1.6, -.4); } // muralha de poeira (base surge)
-  for (let i = 0; i < 14 * S.particles; i++) SMOKE.spawn(at.x + rand(-3, 3), gh + rand(1, 4), at.z + rand(-3, 3), rand(-2, 2), rand(6, 12), rand(-2, 2), rand(2.5, 3.5), rand(4, 6), rand(12, 18), .6, .52, .42, .7, .64, .55, .6, 1.2, -.2); // coluna baixa, sem chapéu
+  firstBuildingHit(from, at); // a mira atravessa a base: a detonação acontece no primeiro prédio do caminho
+  sfx('cannon', 1.2); G.shake += .5;
+  for (let i = 0; i < 8; i++) SMOKE.spawn(from.x, from.y, from.z, rand(-3, 3), rand(0, 3), rand(-3, 3), rand(1, 2), 1.2, 6, .5, .5, .5, .6, .6, .6, .5, 2, 1);
+  const R = w.blastR || 36;
+  nukeDamage(at, R, w);
+  explode(at, 3.2, { debris: true }); sfx('cannon', 1.5, at);
+  mushroomCloud(at, R);
+}
+// encurta o segmento from→at até o primeiro prédio (cilindro) que ele cruza
+function firstBuildingHit(from, at) {
+  const dx = at.x - from.x, dy = at.y - from.y, dz = at.z - from.z, L = Math.hypot(dx, dy, dz) || 1;
+  let best = 1;
+  for (const b of buildings) {
+    const top = bY(b) + b.height * (b.mesh ? b.mesh.scale.y : 1), r = b.radius * .85;
+    for (let k = 0; k <= 1; k += 2 / L) { // passos de 2 m
+      if (k >= best) break;
+      const x = from.x + dx * k, y = from.y + dy * k, z = from.z + dz * k;
+      if (y < top && Math.hypot(x - b.pos.x, z - b.pos.z) < r) { best = k; break; }
+    }
+  }
+  if (best < 1) at.set(from.x + dx * best, from.y + dy * best, from.z + dz * best);
+  return best < 1;
+}
+// dano da detonação: área enorme. Inimigos levam o dano cheio no centro (35% na borda); estruturas — inclusive as
+// da própria base (fogo amigo) — perdem metade da vida no centro e ~35% na borda: caem em 2 ou 3 tiros.
+function nukeDamage(at, R, w) {
+  for (const e of enemies.slice()) { if (!e.alive || e.dying) continue; const d = e.pos.distanceTo(at); if (d < R + e.radius) damageEnemy(e, w.dmg * clamp(1 - d / (R + e.radius), .35, 1)); }
+  if (G.state !== 'play') return;
+  for (const b of buildings) {
+    if (at.y > bY(b) + b.height + R) continue;
+    const d = Math.hypot(b.pos.x - at.x, b.pos.z - at.z); if (d >= R + b.radius) continue;
+    const f = 1 - .3 * d / (R + b.radius);
+    if (!b.alive) { damageBuilding(b, w.dmg * f, at, true); continue; }
+    const dd = b.maxHp * .56 * f;
+    if (G.curSrc !== 'sup') { const k = 'jogador'; (G.ff ||= {})[k] = (G.ff[k] || 0) + dd; }
+    damageBuilding(b, dd, at, true);
+  }
+  envSplash(at, R * 1.15, w.dmg * 3);
+}
+// cogumelo: clarão e bola de fogo no chão, anel de poeira que corre para fora, coluna subindo e o chapéu
+// (toro de fumaça que rola e se abre no alto, com fogo por dentro no começo)
+function mushroomCloud(at, R) {
+  const gy = heightAt(at.x, at.z), gh = Math.max(gy, at.y - 3), H = R * 1.3, P = at.clone(), Q = S.particles;
+  G.shake += 1.4; lensWave(at, 1.3, 1.5, 1); setTimeout(() => lensWave(at, 1.2, .9, 1.2), 140);
+  grabLight({ pos: P.clone().setY(gh + 8) }, '#ffd090', 9000, .7);
+  plasmaDisc(at, gh, 3); setTimeout(() => plasmaDisc(at, gh, 3.8), 120);
+  PFLOOR = gy;
+  for (let i = 0; i < 40 * Q; i++) FIRE.spawn(P.x + rand(-4, 4), gh + rand(1, 7), P.z + rand(-4, 4), rand(-7, 7), rand(4, 14), rand(-7, 7), rand(.8, 1.5), rand(6, 9), rand(10, 15), 3.2, 1.4, .35, 1, .2, .04, .9, 1.2, -4);
+  for (let i = 0; i < 48 * Q; i++) { const a = i / (48 * Q) * TAU + rand(-.05, .05), sp = rand(18, 28);
+    SMOKE.spawn(P.x + Math.cos(a) * 4, gh + rand(.5, 2.5), P.z + Math.sin(a) * 4, Math.cos(a) * sp, rand(1, 3), Math.sin(a) * sp, rand(3, 5), rand(4, 6), rand(12, 18), .66, .58, .46, .72, .66, .56, .7, 1.1, -.2); }
+  PFLOOR = -1e9;
+  let acc = 0;
+  fx.push({ t: 0, dur: 3.2, update(k, dt) {
+      acc += dt || .016; if (acc < .05) return; acc = 0;
+      const top = gh + H * Math.min(1, k * 1.7 + .15), rr = R * .3 * (.6 + k * .9);
+      for (let i = 0; i < 5 * Q; i++) { const y = gh + rand(0, top - gh); // coluna
+        SMOKE.spawn(P.x + rand(-2.5, 2.5), y, P.z + rand(-2.5, 2.5), rand(-1, 1), rand(8, 14), rand(-1, 1), rand(3.5, 5.5), rand(5, 7), rand(9, 13), .36, .28, .22, .42, .38, .34, .92, 1.5, -.3); }
+      for (let i = 0; i < 9 * Q; i++) { const a = rand(0, TAU), r = rr * rand(.7, 1.1); // chapéu (toro)
+        SMOKE.spawn(P.x + Math.cos(a) * r, top + rand(-3, 3), P.z + Math.sin(a) * r, Math.cos(a) * rand(2, 5), rand(1, 4), Math.sin(a) * rand(2, 5), rand(6, 9), rand(10, 13), rand(22, 32), .5, .32, .2, .38, .34, .31, .95, .8, -.15); }
+      if (k < .55) for (let i = 0; i < 4 * Q; i++) { const a = rand(0, TAU), r = rand(0, rr * .8);
+        FIRE.spawn(P.x + Math.cos(a) * r, top + rand(-4, 2), P.z + Math.sin(a) * r, rand(-2, 2), rand(2, 5), rand(-2, 2), rand(.7, 1.2), rand(8, 12), rand(12, 16), 3, 1.2, .3, 1, .2, .04, .85, 1, -2); }
+    }, end() {} });
 }
 // onda sônica: casca de ar comprimido invisível — só o contorno brilha em ciano (fresnel) e o ar atrás tremula.
 // Voa até a mira e estoura em área; dano menor que o canhão de impacto, mas acerta fácil.
@@ -4578,11 +4651,13 @@ const SONIC_MAT = new THREE.ShaderMaterial({
   uniforms: { uOp: { value: 1 }, uCol: { value: new THREE.Color('#5ff4ff') } },
   vertexShader: `varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
   fragmentShader: `uniform float uOp; uniform vec3 uCol; varying vec3 vN; varying vec3 vV;
-    void main(){ float f = 1. - abs(dot(normalize(vN), normalize(vV))); float rim = pow(f, 4.5); float band = smoothstep(.55,.75,f) * (1. - smoothstep(.9,1.,f)) * .35;
-      gl_FragColor = vec4(uCol * (rim * 1.6 + band), (rim + band) * uOp); }`,
+    void main(){ float f = 1. - abs(dot(normalize(vN), normalize(vV))); float rim = pow(f, 2.2); float band = smoothstep(.35,.7,f) * (1. - smoothstep(.92,1.,f)) * .9;
+      float fill = .16; // véu ciano por dentro: a onda é visível, não só o borrão
+      gl_FragColor = vec4(uCol * (rim * 3.2 + band * 1.6 + fill), clamp((rim * 1.4 + band + fill) * uOp, 0., 1.)); }`,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
 });
 const SONIC_GEO = new THREE.SphereGeometry(1, 32, 20);
+const SONIC_RING_GEO = new THREE.RingGeometry(.86, 1, 64), SONIC_RING_MAT = new THREE.MeshBasicMaterial({ color: new THREE.Color(.6, 3, 3.4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
 function sonicShell(at, R0, R1, dur, sq) { // casca que cresce (sq achata no eixo de voo)
   const m = new THREE.Mesh(SONIC_GEO, SONIC_MAT.clone()); m.position.copy(at); m.layers.set(1); scene.add(m); return m; }
 function sonicWave(v, w, from) {
@@ -4591,8 +4666,12 @@ function sonicWave(v, w, from) {
   const shells = [];
   for (let r = 0; r < 3; r++) { const s = sonicShell(from); s.lookAt(tgt); shells.push(s); }
   const T = .14, O = from.clone(); sonicBurst(tgt, w); // instantânea: o dano acontece no clique; o rastro é só visual
+  // a onda também varre o caminho: inimigos dentro do raio da casca (~9 m) ao longo do trajeto levam 60% do dano
+  for (const e of enemies.slice()) { if (!e.alive || e.dying || !e.hostile) continue;
+    _e.copy(e.pos).sub(O); const k = clamp(_e.dot(D), 0, L); if (k >= L - w.splash) continue; // a ponta já é do estouro
+    const dist = _e.addScaledVector(D, -k).length(); if (dist < 9 + e.radius) damageEnemy(e, w.dmg * .6); }
   fx.push({ t: 0, dur: T + .01, update(k) { const d = k * L;
-      shells.forEach((s, r) => { const dd = Math.max(0, d - r * 2.2); s.position.copy(O).addScaledVector(D, dd); const sc = 1.6 + r * .5 + Math.min(4, dd * .03); s.scale.set(sc, sc, sc * .45); s.material.uniforms.uOp.value = .9 - r * .25; });
+      shells.forEach((s, r) => { const dd = Math.max(0, d - r * 2.2); s.position.copy(O).addScaledVector(D, dd); const sc = 3 + r * .9 + Math.min(6, dd * .04); s.scale.set(sc, sc, sc * .45); s.material.uniforms.uOp.value = .9 - r * .25; });
       if (Math.random() < .4) { const p = shells[0].position, gy = heightAt(p.x, p.z); if (p.y - gy < 4) SMOKE.spawn(p.x + rand(-2, 2), gy + .3, p.z + rand(-2, 2), D.x * 5, 1.2, D.z * 5, rand(.6, 1), 1, 4, .62, .58, .5, .64, .6, .52, .35, 1.5, 1); } },
     end() { for (const s of shells) { scene.remove(s); s.material.dispose(); } } });
 }
@@ -4603,6 +4682,11 @@ function sonicBurst(at, w) {
   for (let r = 0; r < 3; r++) { const s = sonicShell(at); 
     fx.push({ t: -r * .08, dur: .7, update(k) { if (k < 0) { s.visible = false; return; } s.visible = true; const R = .5 + k * w.splash * (1 - r * .15); s.scale.set(R, R * .7, R); s.material.uniforms.uOp.value = (1 - k) * (1 - r * .25); },
       end() { scene.remove(s); s.material.dispose(); } }); }
+  // anéis ciano que correm pelo chão (bem visíveis) + clarão
+  grabLight({ pos: at.clone() }, '#5ff4ff', 3500, .35);
+  for (let r = 0; r < 2; r++) { const ring = new THREE.Mesh(SONIC_RING_GEO, SONIC_RING_MAT.clone()); ring.rotation.x = -Math.PI / 2; ring.position.set(at.x, Math.max(gy, at.y - 3) + .6, at.z); ring.layers.set(1); scene.add(ring);
+    fx.push({ t: -r * .12, dur: .65, update(k) { if (k < 0) { ring.visible = false; return; } ring.visible = true; const R = 1 + k * w.splash * 1.1; ring.scale.set(R, R, 1); ring.material.opacity = (1 - k) * .95; },
+      end() { scene.remove(ring); ring.material.dispose(); } }); }
   for (let i = 0; i < 24; i++) { const a = i / 24 * TAU; SMOKE.spawn(at.x + Math.cos(a) * 2, Math.max(gy, at.y - 3) + .4, at.z + Math.sin(a) * 2, Math.cos(a) * 14, 1, Math.sin(a) * 14, rand(.6, 1), 1.2, 4, .62, .58, .5, .64, .6, .52, .4, 2.5, 1); }
 }
 function muzzleWorld(v, wi) {
@@ -4845,7 +4929,7 @@ function computeAim(dt) {
   let cand = null, la = cone * (G.holding ? 1 : 2);
   for (const e of enemies) {
     if (!e.alive || e.dying || !e.hostile) continue;
-    _b.copy(e.pos).sub(camera.position); const d = _b.length(); if (d > 1100) continue;
+    _b.copy(e.pos).sub(camera.position); const d = _b.length(); if (d > LOCK_RANGE) continue;
     const ang = _b.normalize().angleTo(_a);
     if (ang < la) { la = ang; cand = e; }
   }
@@ -5134,8 +5218,8 @@ const GUIDES = {
     ['Dica', 'Saia da base e lute no corredor: assim o que você errar não cai nos prédios']] },
   heavy: { t: 'Tanque Pesado Mamute', s: 'Lento e muito blindado. Aguenta o dobro do tanque comum.', rows: [
     ['Mouse', 'A torre segue a mira devagar'], ['W A S D ou setas', 'Anda devagar; passa por cima de barricadas pequenas'],
-    ['Clique esquerdo', 'Canhão de impacto: explode na hora perto da mira (espalha; difícil de acertar)'],
-    ['Clique direito', 'Onda sônica instantânea: estoura em área na mira (6 cargas)'],
+    ['Clique esquerdo', 'Canhão de impacto: detonação em cogumelo na mira, área enorme (cuidado: derruba a própria base em 2–3 tiros)'],
+    ['Clique direito', 'Onda sônica instantânea: varre o caminho e estoura em área na mira (6 cargas)'],
     ['Dica', 'Use a onda sônica quando os inimigos chegarem em grupo']] },
   hover: { t: 'Aerodeslizador Sucuri', s: 'O mais rápido no chão. Flutua sobre terra e água, mas escorrega nas curvas.', rows: [
     ['W A S D ou setas', 'Anda para onde a câmera olha; o casco vira rápido'],
@@ -5200,10 +5284,14 @@ function spawnWave(w) {
   // cada onda vem de um ângulo diferente (às vezes em pinça, por dois lados) e, nas missões, com ~35% mais inimigos
   G.waveRot = rand(-85, 85); G.wavePincer = Math.random() < .35; G.waveGround = pick(G.groundDirs || [region.spawnAz]);
   const mul = G.mission && !G.mission.arcade ? (G.mission.waveMul || 1.35) : 1, cnt = n => Math.max(n ? 1 : 0, Math.round(n * mul));
+  // missão de "abater N de um tipo": nunca nascem mais desse tipo do que faltam para o objetivo (não sobra inimigo no fim)
+  const capK = {}; if (G.mission && !G.mission.arcade) for (const o of objectives) if (o.type === 'kill' && !o.done && o.what !== 'any' && o.what !== 'dropship')
+    capK[o.what] = Math.max(0, o.n - o.prog - enemies.filter(e => e.alive && !e.dying && e.kind === o.what).length);
+  const lim = (k, n) => capK[k] !== undefined ? Math.min(n, capK[k]) : n;
   for (const [k, n] of Object.entries(w.spawn)) {
-    if (k === 'drone') for (let i = 0; i < cnt(n.n); i++) spawnEnemy('drone', n);
+    if (k === 'drone') for (let i = 0; i < lim('drone', cnt(n.n)); i++) spawnEnemy('drone', n);
     else if (k === 'dropship' || k === 'boss') for (let i = 0; i < n; i++) spawnEnemy(k);
-    else for (let i = 0; i < cnt(n); i++) spawnEnemy(k);
+    else for (let i = 0; i < lim(k, cnt(n)); i++) spawnEnemy(k);
   }
   if (w.msg) { radio(w.msg); sfx('alarm', 1); }
   if (w.sky && S.missionLighting) skyTransition(w.sky, w.skySec || 8);
@@ -5308,6 +5396,13 @@ function updateMission(dt) {
   if (!G.ended && prot && integ < prot.min) { G.failT = 2.5; G.failReason = m.arcade ? 'A base caiu na onda ' + G.wave + '.' : 'A base foi destruída.'; G.ended = true; }
   if (!G.ended && !m.arcade && objectives.filter(o => o.type !== 'protect').every(o => o.done)) {
     G.ended = true; G.winT = 2.5; showBanner('MISSÃO CUMPRIDA'); sfx('beep');
+    // objetivo cumprido: o que sobrou do ataque se autodestrói (sem pontos) — não fica inimigo nem quadrado no fim
+    let left = 0; for (const e of enemies) if (e.alive && !e.dying) { e.selfDestruct = rand(.15, 1.8); left++; }
+    if (left && enemies.some(e => e.selfDestruct && e.hostile)) radio('Sem comando, os invasores restantes se autodestroem.');
+  }
+  if (G.winT > 0) for (const e of enemies.slice()) if (e.selfDestruct > 0 && e.alive && (e.selfDestruct -= dt) <= 0) {
+    if (e.kind !== 'power') explode(e.pos, Math.min(4, (e.def.size || 4) * .5), {});
+    removeEnemy(e);
   }
   if (G.failT > 0) { G.failT -= dt; if (!G.bannerFail) { showBanner(m.arcade ? 'FIM DE JOGO' : 'MISSÃO FRACASSADA'); G.bannerFail = true; } if (G.failT <= 0) endMission(false); }
   if (G.winT > 0) { G.winT -= dt; if (G.winT <= 0) endMission(true); }
@@ -5373,6 +5468,35 @@ function showBanner(t) { const b = $('banner'); b.textContent = t; b.style.displ
 function hideBanner() { $('banner').style.display = 'none'; $('hint').style.display = 'none'; }
 let hitT = 0;
 function hitMarker() { sfx('tick', .7); $('cross').classList.add('hit'); clearTimeout(hitT); hitT = setTimeout(() => $('cross').classList.remove('hit'), 90); }
+// marcadores de inimigos: todo contato que o radar vê ganha um quadrado tracejado na tela; ele cresce conforme
+// o inimigo se aproxima (12 px a 2 km → 52 px colado) e fica cheio quando entra no alcance da arma atual.
+const emkBox = document.createElement('div'); emkBox.id = 'emk'; document.body.appendChild(emkBox);
+const emkPool = [];
+function updEnemyMarks(v) {
+  let n = 0;
+  if (G.state === 'play' && !G.ended && v && v.alive) {
+    // radar destruído: só o que está à vista (600 m) continua marcado
+    const reach = playerReach(v), W2 = innerWidth / 2, H2 = innerHeight / 2, lim = G.radarDown ? 600 : RADAR_RANGE;
+    for (const e of enemies) {
+      if (!e.alive || e.dying || e === G.lock) continue;
+      const d = e.pos.distanceTo(v.pos); if (d > lim) continue;
+      _a.copy(e.pos).project(camera); if (_a.z >= 1 || Math.abs(_a.x) > 1 || Math.abs(_a.y) > 1) continue;
+      let el = emkPool[n]; if (!el) { el = document.createElement('div'); emkBox.appendChild(el); emkPool.push(el); }
+      n++;
+      // tamanho: cresce com a proximidade (12 px a 2 km → 52 px perto) e nunca fica menor que o próprio inimigo na tela
+      const pxR = (e.radius || 3) / (Math.max(1, e.pos.distanceTo(camera.position)) * Math.tan(camera.fov * DEG / 2)) * H2;
+      const sz = Math.round(Math.min(260, Math.max(12 + 40 * (1 - Math.sqrt(d / RADAR_RANGE)), pxR * 2.6)));
+      // marrom = detectado; vermelho = dentro do alcance de travar míssil (1,1 km) ou, sem míssil, da arma principal
+      const w1 = v.def.weapons[1], hot = w1 && w1.kind === 'missile' ? e.pos.distanceTo(camera.position) <= LOCK_RANGE : d <= reach;
+      const cls = 'emk' + (e.kind === 'power' ? ' pw' : hot ? ' hot' : '') + (d <= reach ? ' in' : '');
+      if (el.className !== cls) el.className = cls;
+      if (el._sz !== sz) { el._sz = sz; el.style.width = el.style.height = sz + 'px'; }
+      el.style.transform = `translate(${((_a.x + 1) * W2 - sz / 2).toFixed(1)}px,${((1 - _a.y) * H2 - sz / 2).toFixed(1)}px)`;
+      if (el.style.display !== 'block') el.style.display = 'block';
+    }
+  }
+  for (let i = n; i < emkPool.length; i++) if (emkPool[i].style.display !== 'none') emkPool[i].style.display = 'none';
+}
 let hudT = 0;
 const radarCv = $('radar'), rctx = radarCv.getContext('2d');
 function updateHud(dt) {
@@ -5387,6 +5511,7 @@ function updateHud(dt) {
       $('lockTxt').textContent = G.locked ? 'TRAVADO · solte para disparar' : G.holding ? 'TRAVANDO ' + Math.round(Math.min(1, G.lockP / .6) * 100) + '%' : G.lock.def.name + ' ' + Math.round(G.lock.pos.distanceTo(v.pos)) + ' m';
     }
   } else lk.style.display = 'none';
+  updEnemyMarks(v);
   // mira sob o cursor (modo cursor) ou no centro (modo travado)
   { const cm = cursorMode() && !document.pointerLockElement && G.state === 'play' && !G.paused;
     const cx = cm ? mouse.x + 'px' : '50%', cy = cm ? mouse.y + 'px' : '50%';
@@ -5508,6 +5633,7 @@ function drawRadar() {
   const rb = buildings.find(b => b.name === 'Radar'), radarDown = (!!rb && !rb.alive) || !!(player && player.radarOff);
   if (radarDown && !G.radarDownMsg) { G.radarDownMsg = true; radio('Radar destruído! Sem contatos inimigos no minimapa.'); sfx('alarm', .6); }
   if (!radarDown) G.radarDownMsg = false;
+  G.radarDown = radarDown;
   if (radarDown) {
     for (let k = 0; k < 140; k++) { const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * R; c.fillStyle = `rgba(168,255,207,${Math.random() * .25})`; c.fillRect(Math.cos(a) * r, Math.sin(a) * r, 2 * K, 2 * K); }
     c.strokeStyle = 'rgba(255,70,60,.9)'; c.lineWidth = 4 * K; c.lineCap = 'round'; const q = R * .55;
