@@ -52,6 +52,11 @@ table.keys td{padding:6px 8px;border-bottom:1px solid var(--line)}
 table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 #resultStats{display:grid;grid-template-columns:1fr auto;gap:4px 18px;margin:14px 0;font-size:17px}
 #resultStats b{text-align:right;color:#fff}
+#resTier{display:none;align-items:center;gap:16px;margin:10px 0 2px;text-align:left}
+#resTier .tier{flex:none;width:74px;height:74px;display:flex;align-items:center;justify-content:center;font:700 52px Chakra Petch,system-ui,sans-serif;border:3px solid currentColor;border-radius:14px;text-shadow:0 0 14px currentColor}
+#resTier .tier.S{color:#ffd84a}#resTier .tier.A{color:#7dffb0}#resTier .tier.B{color:#d9a066}
+#resTier .why{font-size:14.5px;line-height:1.35;color:#d8efe2}
+#resTier .why b{color:#fff}
 #hud{position:fixed;inset:0;z-index:10;pointer-events:none;text-shadow:0 0 6px rgba(0,0,0,.9)}
 .panel{position:absolute;background:var(--glass);border:1px solid var(--line);padding:10px 14px}
 #obj{left:16px;top:16px;max-width:380px}
@@ -73,10 +78,10 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 #leadMark{position:absolute;width:14px;height:14px;border:2px solid var(--gold);transform:translate(-50%,-50%) rotate(45deg);display:none;pointer-events:none;box-shadow:0 0 4px #000}
 #aimNote{position:absolute;left:50%;top:calc(50% + 34px);transform:translateX(-50%);font-size:13px;font-weight:700;letter-spacing:.06em;color:var(--gold);text-shadow:0 0 4px #000;white-space:nowrap}
 #aimNote.bad{color:var(--warn)}
-#lock{position:absolute;width:56px;height:56px;border:2px solid var(--warn);transform:translate(-50%,-50%);display:none}
-#emk{position:fixed;inset:0;pointer-events:none;z-index:4;overflow:hidden}.emk{position:absolute;left:0;top:0;box-sizing:border-box;border:1.5px dashed #a8743f;opacity:.8;display:none;will-change:transform}.emk.hot{border-color:#ff4a3a}.emk.pw{border-color:#7fd0ff}.emk.in{border-style:solid;opacity:.9}
+#lock{position:absolute;width:0;height:0;border:0!important;transform:translate(-50%,-50%);display:none}
+#emk{position:fixed;inset:0;pointer-events:none;z-index:4;overflow:hidden}.emk{position:absolute;left:0;top:0;box-sizing:border-box;border:1.5px dashed #a8743f;opacity:.8;display:none;will-change:transform}.emk.hot{border-color:#ff4a3a}.emk.pw{border-color:#7fd0ff}.emk.in{border-style:solid;opacity:.9}.emk.sel{border:2px solid #fff;opacity:1;box-shadow:0 0 6px #fff8}
 #lock.soft{border-style:dashed;opacity:.75}#lock.prog{border-color:var(--gold)}
-#lock span{position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:12px;color:var(--warn);white-space:nowrap;margin-top:2px}
+#lock span{position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:12px;color:#fff;text-shadow:0 1px 2px #000;white-space:nowrap;margin-top:22px}
 #status{left:16px;bottom:16px;width:300px}
 #vehName{font-weight:700;color:#e8fff2;margin-bottom:6px}
 .bar{height:10px;background:rgba(255,255,255,.1);margin-top:6px}.bar b{display:block;height:100%;width:100%;background:var(--hud2)}
@@ -96,6 +101,11 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 #guide table{width:100%;border-collapse:collapse;font-size:14px}#guide td{padding:5px 6px;border-top:1px solid rgba(255,255,255,.08);vertical-align:top}
 #guide td:first-child{white-space:nowrap;color:var(--gold);font-weight:700;width:1%}
 #guide .btn{margin-top:12px;width:100%}
+#pauseOpts{margin:6px 0 4px;padding:8px 12px;border:1px solid #2a4a50;border-radius:8px;background:#0b1a1ccc;font-size:13px;line-height:1.35}
+#pauseOpts .opt{display:grid;grid-template-columns:1fr auto;gap:0 8px;margin:7px 0 0}#pauseOpts .opt.sub{padding-left:12px}
+#pauseOpts .opt input[type=range]{grid-column:1/3;width:100%;margin:3px 0 0;accent-color:#5ef0a0}
+#pauseOpts .optChk{display:block;margin:7px 0 0;cursor:pointer}#pauseOpts .optChk input{accent-color:#5ef0a0;vertical-align:-2px}
+#sPause .btn{margin:6px 0;padding:8px 14px;min-height:40px;font-size:16px}#sPause .row .btn{margin:6px 0}
 #pauseHint{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:30;background:var(--glass);border:1px solid var(--line);padding:8px 16px;display:none}
 .lil-gui{--background-color:rgba(4,12,10,.92);--widget-color:#16302a;--hover-color:#1f4339;--focus-color:#2a5a4b;--number-color:#a8ffcf;--string-color:#ffd27a;--font-family:"Chakra Petch",system-ui,sans-serif;--font-size:12px;--title-background-color:#0d2a20;--title-text-color:#e8fff2}
 .lil-gui.root{z-index:40;max-height:100vh;overflow:auto}
@@ -122,7 +132,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
     <div class="bar"><b id="hpBar"></b></div><label id="hpLbl">Blindagem</label>
     <div class="bar base"><b id="baseBar"></b></div><label id="baseLbl">Integridade da base</label>
   </div>
-  <div id="weap" class="panel"><div id="w1"></div><div id="w2"></div><div id="spd"></div></div>
+  <div id="weap" class="panel"><div id="w1"></div><div id="w2"></div><div id="w3"></div><div id="spd"></div></div>
   <div id="hint"></div>
   <div id="tip"></div>
   <div id="banner"></div>
@@ -136,6 +146,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <p class="tag">A frota Ossari chegou à Terra. Assuma a torreta, o tanque e o helicóptero e segure a linha.</p>
   <button class="btn" data-go="sCampaign">Campanha<small>Regiões em sequência, uma missão por vez</small></button>
   <button class="btn" data-go="sArcade">Arcade<small>Ondas infinitas, escolha o veículo</small></button>
+  <button class="btn" data-moba="1" id="btnMoba">MOBA<small>Fase de testes: 3 pistas com ondas até a base inimiga</small></button>
   <button class="btn" data-act="gfx">Editor de gráficos e iluminação<small>Sombras, cor da luz base, céu, neblina, brilho</small></button>
   <button class="btn" data-go="sHelp">Controles</button>
   <button class="btn" data-act="ctrl" id="btnCtrl">Modo de controle: Fácil<small>Clique para alternar entre Fácil e Clássico</small></button>
@@ -178,14 +189,25 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <h2>Pausa</h2>
   <p class="tag" id="pauseMis"></p>
   <button class="btn go" id="btnResume">Continuar</button>
+  <div id="pauseOpts">
+    <b>Opções</b> <small style="opacity:.7">(valem na hora e ficam salvas)</small>
+    <div class="opt"><span>Volume</span><b id="volV"></b><input id="volR" type="range" min="0" max="100" step="5"></div>
+    <div class="opt"><span>Dificuldade</span><b id="pDiffLbl"></b></div>
+    <div class="opt sub"><span>Auxiliares (IA) matam sozinhos</span><b id="pAllyV"></b><input id="pAlly" type="range" min="0" max="90" step="5"></div>
+    <div class="opt sub"><span>Habilidade dos inimigos</span><b id="pEnemyV"></b><input id="pEnemy" type="range" min="50" max="160" step="5"></div>
+    <div class="opt"><span>Sensibilidade do mouse</span><b id="sensV"></b><input id="sensR" type="range" min="5" max="60" step="1"></div>
+    <label class="optChk"><input type="checkbox" id="invY"> Inverter o eixo Y do mouse</label>
+    <label class="optChk"><input type="checkbox" id="flaresChk"> Estrelas nas luzes e nos tiros</label>
+  </div>
+  <button class="btn" data-act="ctrl">Modo de controle: Fácil</button>
   <button class="btn" data-act="gfx">Editor de gráficos e iluminação</button>
-  <button class="btn" id="btnRestart">Reiniciar missão</button>
-  <button class="btn" id="btnQuit">Sair para o menu</button>
+  <div class="row"><button class="btn" id="btnRestart">Reiniciar missão</button><button class="btn" id="btnQuit">Sair para o menu</button></div>
 </div></section>
 
 <section id="sResult" class="screen hidden"><div class="col">
   <h2 id="resTitle"></h2>
   <p class="tag" id="resText"></p>
+  <div id="resTier"><div class="tier" id="resTierL">S</div><div class="why" id="resTierW"></div></div>
   <div id="resultStats"></div>
   <button class="btn go" id="btnNext">Próxima missão</button>
   <button class="btn" id="btnRetry">Jogar de novo</button>
@@ -219,6 +241,6 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" id="btnHelpBack">Voltar</button>
 </div></section>
 
-<script type="module" src="./main.js"></script>
+<script type="module" src="./main.js?v=20261214"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
 </body>
 </html>
