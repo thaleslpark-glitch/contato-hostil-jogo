@@ -34,6 +34,12 @@ h3{font-size:18px;margin:22px 0 8px;color:var(--gold);font-weight:600}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .btn small{display:block;font-size:13px;font-weight:400;opacity:.8}
 .btn.go{background:rgba(30,120,80,.7);text-align:center}
+.campo{display:block;margin:8px 0;font-size:14px}.campo input,.campo select,#codigo,#chatTxt{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:10px 12px;min-height:44px;background:#06120f;border:1px solid var(--line);color:#e8fff2;font:inherit}.row .campo{flex:1 1 180px}.chk{display:block;margin:8px 0;font-size:14px}
+#codigo{flex:1 1 140px;width:auto;margin:8px 0;text-transform:uppercase;letter-spacing:.2em}#salasMsg{min-height:1.5em;margin:8px 0}#salasMsg.bad{color:var(--warn)}#salaCod{font-size:24px;letter-spacing:.2em;color:var(--gold);margin-right:10px}.vazio{opacity:.75}
+#salaCfg{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 10px}#salaCfg.hidden,#salaModoTxt.hidden{display:none}
+#cfgVeics{grid-column:1/-1;border:1px solid var(--line);margin:6px 0;padding:6px 10px;display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px}
+.vaga{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:9px 12px;margin:5px 0;background:var(--glass);border:1px solid var(--line);font-size:15px}.vaga b{flex:1 1 130px;color:#e8fff2}.vaga.livre{opacity:.5;border-style:dashed}.vaga.eu{border-color:var(--hud)}.vaga .eqA{color:#5fe8ff}.vaga .eqB{color:#ff8a7a}.vaga .ok{color:var(--hud)}.vaga .esp{color:var(--gold)}.vaga .ms{min-width:52px;text-align:right;opacity:.75}.vaga button{padding:4px 10px;background:#2a1210;border:1px solid var(--warn);color:#ffd6cf;font:inherit;font-size:13px;cursor:pointer}
+#chat{height:110px;overflow:auto;background:#06120f;border:1px solid var(--line);padding:6px 10px;font-size:14px}#chat p{margin:2px 0;overflow-wrap:anywhere}#chat .sis{opacity:.65}
 .foot{margin-top:28px;font-size:13px;opacity:.65}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row .btn{flex:1 1 140px;width:auto}
 .mis{display:flex;justify-content:space-between;gap:10px;align-items:center}
@@ -148,10 +154,39 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" data-go="sArcade">Arcade<small>Ondas infinitas, escolha o veículo</small></button>
   <button class="btn" data-moba="1" id="btnMoba">MOBA<small>Fase de testes: 3 pistas com ondas até a base inimiga</small></button>
   <button class="btn" data-moba="4" id="btnMoba4">MOBA · Alianças<small>4 equipes que se aliam e se traem (estilo Outlive)</small></button>
+  <button class="btn" id="btnSalas">Multijogador<small>Salas para 2 ou 4 jogadores: campanha em conjunto ou MOBA</small></button>
   <button class="btn" data-act="gfx">Editor de gráficos e iluminação<small>Sombras, cor da luz base, céu, neblina, brilho</small></button>
   <button class="btn" data-go="sHelp">Controles</button>
   <button class="btn" data-act="ctrl" id="btnCtrl">Modo de controle: Fácil<small>Clique para alternar entre Fácil e Clássico</small></button>
   <p class="foot">Protótipo 0.1. Jogo original inspirado nos shooters 3D de ação do fim dos anos 90.</p>
+</div></section>
+
+<section id="sSalas" class="screen hidden"><div class="col wide">
+  <h2>Multijogador</h2>
+  <label class="campo">Seu nick <input id="nick" maxlength="16" autocomplete="off" placeholder="Como os outros vão ver você"></label>
+  <p id="salasMsg" role="status"></p>
+  <h3>Salas abertas</h3><div id="salasList"></div>
+  <h3>Criar sala</h3>
+  <label class="campo">Nome da sala <input id="salaNome" maxlength="28" autocomplete="off" placeholder="Opcional"></label>
+  <label class="chk"><input type="checkbox" id="salaPub" checked> Mostrar na lista (desmarcada: só entra quem tiver o código)</label>
+  <button class="btn go" id="btnCria">Criar sala</button>
+  <h3>Entrar pelo código</h3>
+  <div class="row"><input id="codigo" maxlength="5" autocomplete="off" aria-label="Código da sala" placeholder="Ex.: KX7QB"><button class="btn" id="btnCod">Entrar pelo código</button></div>
+  <button class="btn" id="btnSalasVolta">Voltar</button>
+  <p class="foot">A conexão é direta entre os PCs: o endereço de internet de cada um fica visível para quem está na mesma sala. A lista de salas usa servidores públicos gratuitos; o nick do dono e o nome da sala aparecem nela.</p>
+</div></section>
+
+<section id="sSala" class="screen hidden"><div class="col wide">
+  <h2 id="salaTit">Sala</h2>
+  <p>Código <b id="salaCod"></b> <span id="salaModoTxt"></span></p>
+  <button class="btn" id="btnCopia">Copiar link para o amigo</button>
+  <div id="salaCfg"><label class="campo">Modo <select id="cfgModo"></select></label><label class="campo">Missão <select id="cfgMis"></select></label><label class="campo">Mapa <select id="cfgMapa"></select></label><label class="campo">Clima e luz <select id="cfgClima"></select></label><label class="campo">Jogadores <select id="cfgMax"><option value="2">2</option><option value="4">4</option></select></label><fieldset id="cfgVeics"><legend>Veículos liberados</legend></fieldset></div>
+  <h3>Jogadores</h3><div id="salaJog"></div>
+  <div class="row"><label class="campo">Meu veículo <select id="meuVeic"></select></label><label class="campo">Minha equipe <select id="meuEq"><option value="A">Equipe A</option><option value="B">Equipe B</option></select></label></div>
+  <p id="salaDica"></p>
+  <div id="chat" aria-live="polite"></div><input id="chatTxt" maxlength="160" autocomplete="off" aria-label="Mensagem" placeholder="Escreva e aperte Enter">
+  <button class="btn go" id="btnSalaGo">Começar a partida</button>
+  <button class="btn" id="btnSalaSai">Sair da sala</button>
 </div></section>
 
 <section id="sCampaign" class="screen hidden"><div class="col wide">
@@ -242,6 +277,6 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" id="btnHelpBack">Voltar</button>
 </div></section>
 
-<script type="module" src="./main.js?v=20261214b"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
+<script type="module" src="./main.js?v=20261215"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
 </body>
 </html>
