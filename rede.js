@@ -6,7 +6,7 @@
 //
 // Forma: estrela. Quem cria a sala é o anfitrião; cada convidado se liga só a ele, e ele repassa o que for preciso.
 
-export const VERSAO_REDE = 1; // muda quando as mensagens mudam: versões diferentes não entram na mesma sala
+export const VERSAO_REDE = 2; // muda quando as mensagens mudam: versões diferentes não entram na mesma sala
 const RAIZ = 'contato-hostil-pico7/v' + VERSAO_REDE + '/';
 const Q = new URLSearchParams(location.search);
 const LOCAL = Q.get('sinal') === 'local'; // testes: duas abas do mesmo navegador, sem internet

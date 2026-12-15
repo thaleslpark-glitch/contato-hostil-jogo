@@ -9,7 +9,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import GUI from './lib/lil-gui.esm.min.js';
-import * as Rede from './rede.js?v=20261215';
+import * as Rede from './rede.js?v=20261215c';
 
 const NET = { on: false, guest: false, host: false, wait: false, apply: false, ghost: false, fwd: false, eq: 'A', seed: 0, q: [], shots: [], moved: new Map() }; // multijogador: estado da partida em rede (ver MULTIJOGADOR, no fim)
 
@@ -1871,6 +1871,13 @@ function updateLandmarks(dt) {
 // As estrelas seguem as regras das outras luzes: base grossa e pontas finas, giram com o ângulo e a distância de
 // visão, aparecem e somem em degradê, fraca/longe = 4 pontas curtas, perto = pontas longas; nunca quadradas.
 const LANE = { want: false, on: false, paths: [], pts: [], len: 0, halfW: 18, ringR: 140, exit: 0, site: null, lights: [], t: 0, posts: null, bulbs: null, stars: null };
+// cor de cada pista, vista da base A para a B: azul à esquerda, vermelha no meio, verde à direita (no de alianças, 5 cores pela ordem)
+const LANE_CORES = [{ nome: 'azul', hex: '#2f6bff', luz: 2.2 }, { nome: 'vermelha', hex: '#ff2a1c', luz: 1.25 }, { nome: 'verde', hex: '#1dff4a', luz: 1 }, { nome: 'amarela', hex: '#ffc21f', luz: 1 }, { nome: 'lilás', hex: '#b65cff', luz: 1.5 }];
+function laneCor(paths, lb) { // 3 pistas: lado pelo desvio médio em relação à reta A–B
+  if (TEAM.on) return paths.map((_, i) => LANE_CORES[i % 5]);
+  const side = pa => { let t = 0; for (const p of pa.pts) t += p.x * lb.z - p.z * lb.x; return t / pa.pts.length; };
+  const ord = paths.slice().sort((a, b) => side(b) - side(a)); return paths.map(pa => LANE_CORES[paths.length === 1 ? 1 : paths.length === 2 ? (pa === paths[0] ? 1 : side(pa) > side(paths[0]) ? 0 : 2) : ord.indexOf(pa)]);
+}
 const LANE_STEP = 10, LANE_WAVE = 48, LANE_T = 1.2, RING_T = 1.6, LANE_DUTY = .5;
 const LANE_POST_GEO = (() => { const g = new THREE.CylinderGeometry(.045, .07, .56, 6); g.translate(0, .28, 0); g.userData.shared = true; return g; })();
 const LANE_BULB_GEO = (() => { const g = new THREE.SphereGeometry(.12, 10, 8); g.userData.shared = true; return g; })();
@@ -1937,16 +1944,18 @@ function laneBlink(t, ph, T) { const f = ((t / T - ph) % 1 + 1) % 1; return smoo
 // pista sai aponta exatamente para a base A (BASE_B.gate).
 function baseBSite(R) {
   BASE_B.on = false; let best = null;
-  for (const e of BASE_EXITS) for (let off = -24; off <= 24; off += 8) for (let d = 540; d <= 600; d += 30) {
+  for (const e of BASE_EXITS) for (let off = -24; off <= 24; off += 8) for (let d = 540; d <= 600; d += 30) { if (LANE.forca !== undefined && BASE_EXITS[LANE.forca] !== e) continue;
     const a = e + off * DEG, x = Math.cos(a) * d, z = Math.sin(a) * d;
     let dev = 0, wet = 0, n = 0;
     for (const rr of [0, 60, 110, 160, 210]) for (let k = 0; k < (rr ? 16 : 1); k++) {
       const b = k / 16 * TAU, h = heightAt(x + Math.cos(b) * rr, z + Math.sin(b) * rr);
       dev += Math.abs(h - R.baseH); if (h < R.water + 1) wet++; n++; }
-    const sc = dev / n + wet / n * 80 + Math.abs(off) * .08;
+    let ruim = 0; for (const t of [.25, .5, .75]) for (const o of [100, 160, 220, 280, -100, -160, -220, -280]) { // campo dos dois lados para as pistas laterais: lago e serra íngreme contam contra
+      const fx = x * t - z / d * o, fz = z * t + x / d * o, h = heightAt(fx, fz); if (h < R.water + 2 || Math.hypot(heightAt(fx + 10, fz) - h, heightAt(fx, fz + 10) - h) > 4) ruim++; }
+    const sc = dev / n + wet / n * 80 + Math.abs(off) * .08 + ruim / 24 * 14;
     if (!best || sc < best.sc) best = { x, z, e, a, sc };
   }
-  if (!best) return null;
+  LANE.sc = best && best.sc; if (!best) return null;
   Object.assign(BASE_B, { on: true, x: best.x, z: best.z, rot: Math.PI + best.a - best.e, gate: Math.atan2(-best.z, -best.x), eA: best.e });
   return BASE_B;
 }
@@ -2053,12 +2062,26 @@ function lanePlan(R) {
         if (tot < Infinity && (!top || tot < top.tot)) top = { tot, got, W, ord }; }
       if (top) return top; }
     return null; };
-  let sol = specs.length === 3 ? solve([0, 1, 2]) : null;
+  // FLANCOS LARGOS (15/12): a pista do meio vai direta e vira uma parede em forma de lente, estreita perto das bases (onde as
+  // saídas ficam lado a lado) e larga no meio do campo. Cada lateral se afasta dela até 320 m, o quanto o relevo deixar.
+  const wide = () => { const [sx, sz] = [Math.cos(best.e) * 142, Math.sin(best.e) * 142], [gx, gz] = mouthB(BASE_B.gate), bl = Math.hypot(BASE_B.x, BASE_B.z);
+    for (let k = 0; k < NN; k++) if (cost[k] < Infinity) cost[k] += Math.abs((-E + (k % N) * C) * BASE_B.z - (-E + ((k / N) | 0) * C) * BASE_B.x) / bl / 100 * .6; // meio perto da reta entre as bases: sobra campo dos dois lados
+    const got = [astar(sx, sz, gx, gz) || best], far = new Float32Array(NN), dmB = (x, z) => Math.min(Math.hypot(x, z), Math.hypot(x - BASE_B.x, z - BASE_B.z));
+    const away = (paths, R0) => { cost.set(cost0); for (let k = 0; k < NN; k++) { if (cost[k] === Infinity) continue; const x = -E + (k % N) * C, z = -E + ((k / N) | 0) * C; let d = 1e9; for (const pt of paths) for (const q of pt) d = Math.min(d, Math.hypot(q[0] - x, q[1] - z));
+      far[k] = 6 * Math.max(0, 1 - d / R0) * smooth(150, 260, dmB(x, z)); cost[k] += far[k]; } }; // quanto mais perto da outra pista, mais caro (menos junto das bases, onde as saídas são vizinhas)
+    const lens = (path, F) => { for (const q of path) wall([q], clamp(45 + (dmB(q[0], q[1]) - 142) * 1.1, 45, F)); };
+    for (const n of [1, 2]) { const sp = specs[n], [hx, hz] = mouthB(sp.be);
+      for (const F of [280, 240, 200, 170, 140, 115, 90, 65, 45]) { away([got[0].path], 320); for (const g of got) lens(g.path, F);
+        const res = astar(Math.cos(sp.e) * 142, Math.sin(sp.e) * 142, hx, hz); if (res && res.path.length * C <= 1.9 * bl) { got[n] = res; break; } }
+      if (!got[n]) return null; }
+    away([got[1].path, got[2].path], 260); lens(got[1].path, 60); lens(got[2].path, 60); { const r = astar(sx, sz, gx, gz); if (r && r.path.length * C < 1.7 * bl) got[0] = r; } // recentra a do meio entre as duas laterais já traçadas
+    return { got, W: 'flancos' }; };
+  let sol = specs.length === 3 ? wide() || solve([0, 1, 2]) : null;
   if (!sol) for (let n = 1; n < specs.length; n++) { const s2 = solve([0, n]); if (s2 && (!sol || s2.tot < sol.tot)) sol = s2; }
   cost.set(cost0);
   const lanes = sol ? specs.map((sp, n) => sol.got[n] && { e: sp.e, be: sp.be, path: sol.got[n].path, wall: sol.W }).filter(Boolean) : [best];
   if (lanes.length < specs.length) console.warn('[MOBA] só ' + lanes.length + ' de ' + specs.length + ' pistas couberam separadas umas das outras');
-  return { e: best.e, site: BASE_B, lanes };
+  LANE.W = sol && sol.W; return { e: best.e, site: BASE_B, lanes };
 }
 // MOBA de alianças: uma pista da A para cada base (pela saída da A virada para ela) e o anel entre bases vizinhas (B–C, C–D),
 // pelas saídas viradas uma para a outra. Traçadas em ordem; cada pista vira parede (45 m) para as seguintes: nenhuma cruza.
@@ -2096,7 +2119,7 @@ function buildLane(R) {
   laneClear();
   const plan = lanePlan(R); if (!plan) { console.warn('[MOBA] não achei caminho para a pista'); return; }
   const site = plan.site, paths = [], lights = [], bases = [{ x: 0, z: 0 }, ...XBASES.filter(T => T.on)];
-  const amber = new THREE.Color('#ffb23a'), red = new THREE.Color('#ff3426');
+  const red = new THREE.Color('#ff3426');
   for (const ln of plan.lanes) { const e = ln.ea ?? ln.e, la = ln.a || { x: 0, z: 0 }, lb = ln.b || site, eb = ln.eb ?? ln.be;
   // eixo: boca da saída → caminho do A* (1 ponto a cada 30 m) → 3 passadas de Chaikin (curvas suaves) → pontos a cada 2 m
   let P = [[la.x + Math.cos(e) * 124, la.z + Math.sin(e) * 124], ...ln.path, [lb.x + Math.cos(eb) * 124, lb.z + Math.sin(eb) * 124]]; // da boca de uma saída à boca da outra base
@@ -2116,11 +2139,13 @@ function buildLane(R) {
       if (bases.some(T => Math.hypot(x - T.x, z - T.z) < 128)) continue; // dentro das barricadas de uma base
       const gy = heightAt(x, z); if (gy < R.water + .4) continue;
       const lp = last[sd]; if (lp && Math.hypot(lp[0] - x, lp[1] - z) < 6) continue; last[sd] = [x, z]; // curva fechada: não amontoa na borda de dentro
-      lights.push({ x, y: gy, z, ph: s / LANE_WAVE, T: LANE_T, col: amber });
+      lights.push({ x, y: gy, z, ph: s / LANE_WAVE, T: LANE_T, col: null, pa: paths.length });
     }
   }
   paths.push({ pts, len: sAcc, e, be: eb, ta: ln.ta || 'A', tb: ln.tb || 'B' }); // ta: equipe na ponta s=0; tb: na outra ponta
   }
+  laneCor(paths, site).forEach((c, i) => { const pa = paths[i]; pa.nome = c.nome; pa.hex = c.hex; pa.cor = new THREE.Color(c.hex); pa.luz = c.luz; });
+  for (const o of lights) { o.col = paths[o.pa].cor; o.luz = paths[o.pa].luz; }
   // anel vermelho no local da base B, aberto onde cada pista entra; duas "ondas" girando
   for (const T of XBASES) { if (!T.on) continue; const col = TEAM.on ? new THREE.Color(TEAM.hex[T.team]) : red; // anel na cor de cada equipe (2 equipes: vermelho, como antes)
     const ins = paths.filter(pa => pa.ta === T.team || pa.tb === T.team).map(pa => { let cross = pa.pts[0], bd = Infinity;
@@ -2154,7 +2179,7 @@ function buildLane(R) {
   updateLane(0);
 }
 function updateLane(dt) {
-  if (!LANE.on || !LANE.bulbs) return;
+  if (!LANE.on || !LANE.bulbs) return; if (dt > 0) mobStep(dt);
   LANE.t = (LANE.t + dt) % 3840; // múltiplo de 1,2 s e de 1,6 s: a sequência não pula ao dar a volta
   const t = LANE.t, L = LANE.lights, a = LANE.bulbs.instanceColor.array;
   for (let i = 0; i < L.length; i++) { const o = L[i], m = .07 + laneBlink(t, o.ph, o.T) * 5.5; // acesa: brilho alto (pega no bloom); apagada: vidro escuro
@@ -2185,7 +2210,8 @@ function laneGroundLights() {
     if (j >= LIGHTS.length) break;
     const L = LIGHTS[j++], { o, d, dc } = near[i], f = clamp((dK - d) / 8, 0, 1) * (1 - smooth(70, 120, dc)); // degradê: a que vai sair da lista apaga antes
     L.lane = true; L.l.distance = 28; L.l.color.copy(o.col); L.l.position.set(o.x, o.y + .9, o.z);
-    L.l.intensity = LANE_GL.int * laneBlink(LANE.t, o.ph, o.T) * f; LANE_GL.used.push(L);
+    L.l.intensity = LANE_GL.int * (o.luz || 1) * laneBlink(LANE.t, o.ph, o.T) * f; // azul e vermelho parecem mais escuros ao olho: compensados
+    LANE_GL.used.push(L);
   }
 }
 
@@ -2240,8 +2266,8 @@ function lwTower(team, P, s, side) {
   const L = {}; lwAt(P, s, L);
   const x = L.px - L.tz * side * 12, z = L.pz + L.tx * side * 12, T = LW_TOWER;
   envQuery(x, z, T.r + 3, o => { if (!o.cargo) destroyEnv(o, _lwa.set(x, 0, z)); });
-  const b = addBuilding('Torre', x, z, team === 'A' ? T.hp : T.hpB, T.r, T.h, () => mkLaneTower(team), { team, y: heightAt(x, z) - .3, res: 1.3 });
-  b.lane = true; b.tw = { cd: rand(.3, 1.2), tT: 0, tgt: null, yaw: Math.atan2(L.tx, L.tz) + (team === (P.ta || 'A') ? 0 : Math.PI) }; // olha pela pista, para o lado inimigo
+  const b = addBuilding('Torre' + (P.nome ? ' ' + P.nome : ''), x, z, team === 'A' ? T.hp : T.hpB, T.r, T.h, () => mkLaneTower(team), { team, y: heightAt(x, z) - .3, res: 1.3 });
+  b.lane = true; b.tw = { P, s, ext: team === (P.ta || 'A') ? s > 40 : P.len - s > 40, cd: rand(.3, 1.2), tT: 0, tgt: null, yaw: Math.atan2(L.tx, L.tz) + (team === (P.ta || 'A') ? 0 : Math.PI) }; // olha pela pista, para o lado inimigo
   smallStar(b.mesh.userData.lamp, TEAM.hex[team] || '#5fe8ff', 2.4, 10, () => (b.alive ? 1 : 0), 0);
   LW.towers.push(b); return b;
 }
@@ -2271,6 +2297,7 @@ function lwSetup(m) {
   for (const T of XBASES) { if (!T.on) continue; // uma torreta no centro de cada base da IA
     const def = ENEMY.eturret, e = spawnEnemy('eturret', { pos: V3(T.x, heightAt(T.x, T.z) + def.hh, T.z) });
     e.mxDef = true; e.mx = { yaw: rand(0, TAU), cd: rand(1, 2.5), rk: rand(2, 4), tT: 0 }; e.target = null; e.mxRange = 240; e.team = T.team; e.hostile = hostile('A', T.team); }
+  mobReset();
 }
 function lwSpawn(P, kind, team, off) {
   const st = LW_UNIT[kind], A = team === 'A', fwd = team === (P.ta || 'A'), L = { team, st, path: P, s: fwd ? 0 : P.len, dir: fwd ? 1 : -1, off, cd: rand(.4, 1.2), tT: 0, tgt: null, free: false, bot: team === 'A' || team === 'C' };
@@ -2352,6 +2379,125 @@ function lwStep(u, dt) {
   u.vel.set((u.pos.x - _lwc.x) / Math.max(dt, 1e-3), 0, (u.pos.z - _lwc.z) / Math.max(dt, 1e-3));
   if (fight && L.cd <= 0) { L.cd = st.rate * rand(.85, 1.15); lwFire(u, T); }
 }
+// ============================================================ MOBA: IA que aprende a jogar com o jogador (15/12)
+// OBSERVA (sempre que você joga MOBA): a ordem em que derruba as torres (cor da pista, de fora ou de dentro), em que pista
+// passa o tempo, se ataca a torre junto com os robôs ou sozinho, de que distância atira e se joga mais no ataque ou na defesa.
+// DECIDE (jogo solo, a cada 6 s, para os veículos de apoio): qual torre atacar, qual pista defender e quando recuar.
+// PLANOS: juntos (mesma pista que você), dividir (outra pista, para abrir dois flancos) e defender. A cada 60 s mede quanto as
+// torres inimigas perderam contra as nossas e reforça o plano que rendeu. A memória fica no navegador ('ch_moba_ai', < 2 KB).
+// O comando Ossari também aprende: concentra os pesados na pista em que você menos aparece.
+const MOB = { mem: null, t: 0, tick: 0, fallen: 0, plan: 'juntos', planT: 0, s0: 0, lane: null, dead: null, lastSay: -99, txt: '', foco: null, agora: {} };
+const MOB_PLANOS = { juntos: 'atacar junto com você', dividir: 'abrir outra pista', defender: 'segurar as nossas torres' };
+function mobMem() {
+  if (MOB.mem) return MOB.mem; const z = { v: 1, n: 0, ord: {}, pista: {}, junto: [2, 1], dist: 100, lado: [1, 1], arm: { juntos: [1, 2], dividir: [1, 2], defender: [1, 2] } };
+  const g = store.get('ch_moba_ai', null); return (MOB.mem = g && g.v === 1 && g.arm && g.ord ? Object.assign(z, g) : z);
+}
+function mobSave() { const m = mobMem(); for (const k in m.ord) if (m.ord[k] < .05) delete m.ord[k]; store.set('ch_moba_ai', m); }
+const mobNome = b => b.tw.P.nome + (b.tw.ext ? '' : ' de dentro'), mobKey = (k, b) => Math.min(2, k) + '|' + b.tw.P.nome + '|' + (b.tw.ext ? 'fora' : 'dentro');
+function mobReset() {
+  const m = mobMem(); Object.assign(MOB, { t: 3, tick: 0, fallen: 0, plan: 'juntos', planT: 60, lane: null, dead: new Set(), lastSay: -99, txt: '', foco: null, agora: {}, novo: true }); MOB.s0 = mobSaldo();
+  const f = mobFirst(0); MOB.dica = m.n >= 1 && f ? 'A IA lembra das suas partidas: você costuma começar pela torre ' + f + '. O apoio vai te acompanhar.' : 'A IA está observando como você joga: qual torre ataca primeiro, por qual pista e com quem.';
+}
+function mobFirst(k) { const m = mobMem(); let b = null, bv = .6; for (const q in m.ord) { const [i, nome, pos] = q.split('|'); if (+i === k && m.ord[q] > bv) { bv = m.ord[q]; b = nome + (pos === 'fora' ? '' : ' de dentro'); } } return b; }
+function mobSaldo() { let d = 0; for (const b of LW.towers) { const f = Math.max(0, b.hp) / b.maxHp, t = tmB(b); if (t === 'A') d += f; else if (hostile('A', t)) d -= f; } return d; } // sobe quando a torre deles perde vida; desce quando a nossa perde
+// pista mais perto de um ponto: { P, i, d } (i = índice do ponto; s = i × 2 m)
+function mobNear(x, z) { let o = null, bd = 1e9; for (const P of LANE.paths) if (P.ta === 'A') for (let i = 0; i < P.pts.length; i += 5) { const d = Math.hypot(P.pts[i].x - x, P.pts[i].z - z); if (d < bd) { bd = d; o = { P, i, d }; } } return o; }
+function mobHit(b, d) { // tiro do próprio jogador numa torre inimiga (antes de aplicar o dano)
+  if (!b.tw || !b.tw.P || !b.alive || G.bot || !player || tmB(b) === 'A' || G.curOwner !== 'p' || (G.curSrc && G.curSrc !== null)) return;
+  if (!b.byP) { const m = mobMem(), D = Math.hypot(player.pos.x - b.pos.x, player.pos.z - b.pos.z), w = LW.allies.some(u => u.alive && Math.hypot(u.pos.x - b.pos.x, u.pos.z - b.pos.z) < 100);
+    m.junto[0] = m.junto[0] * .9 + (w ? 1 : 0); m.junto[1] = m.junto[1] * .9 + (w ? 0 : 1); m.dist = lerp(m.dist, clamp(D, 50, 240), .25); }
+  b.byP = (b.byP || 0) + d;
+}
+function mobStep(dt) { // em todo quadro do MOBA, em qualquer PC
+  if (!LW.on || G.state !== 'play' || G.ended || (G.paused && !NET.on)) return;
+  if (MOB.novo && G.time > 6) { MOB.novo = false; radio(MOB.dica); }
+  if ((MOB.tick += dt) >= 1) { const sec = MOB.tick; MOB.tick = 0; const m = mobMem();
+    for (const b of LW.towers) if (!b.alive && !MOB.dead.has(b)) { MOB.dead.add(b); if (tmB(b) === 'A') continue;
+      if ((b.byP || 0) > .2 * b.maxHp && !G.bot) { const pre = Math.min(2, MOB.fallen) + '|'; for (const q in m.ord) if (q.startsWith(pre)) m.ord[q] *= .85; const k = mobKey(MOB.fallen, b); m.ord[k] = (m.ord[k] || 0) + 1; if (!MOB.fallen) m.n++; mobSave(); }
+      MOB.fallen++; MOB.t = 0; }
+    if (player && player.alive && player.cls !== 'turret' && !G.bot) { const q = mobNear(player.pos.x, player.pos.z);
+      if (q && q.d < 80 && Math.hypot(player.pos.x, player.pos.z) > 135) { MOB.lane = q.P; const n = q.P.nome; for (const k in m.pista) m.pista[k] *= 1 - sec / 900; m.pista[n] = (m.pista[n] || 0) + sec; MOB.agora[n] = (MOB.agora[n] || 0) + sec;
+        const h = q.i * 2 > q.P.len * .5 ? 0 : 1; m.lado[h] += sec / 30; if (m.lado[0] + m.lado[1] > 40) { m.lado[0] *= .5; m.lado[1] *= .5; } } }
+    if ((MOB.sv = (MOB.sv || 0) + sec) > 30) { MOB.sv = 0; mobSave(); } }
+  if (NET.on) return; // na sala, os companheiros são pessoas
+  MOB.planT -= dt; if (MOB.planT <= 0) { const m = mobMem(), s = mobSaldo(), r = clamp(.5 + (s - MOB.s0) * 1.2, 0, 1), a = m.arm[MOB.plan]; a[0] += r; a[1]++; if (a[1] > 40) { a[0] *= .5; a[1] *= .5; } MOB.s0 = s; MOB.planT = 60; MOB.plan = mobPick(); mobSave(); }
+  if ((MOB.t -= dt) <= 0) { MOB.t = 6; mobThink(); }
+}
+// plano: o que rendeu mais (com um pouco de sorteio para experimentar) + o seu jeito de jogar
+function mobPick() {
+  const m = mobMem(), def = m.lado[1] / (m.lado[0] + m.lado[1]); let best = 'juntos', bv = -1;
+  for (const k in m.arm) { const [w, n] = m.arm[k], v = w / n + (Math.random() - .5) / Math.sqrt(n) * .6 + (k === 'juntos' ? .12 : k === 'defender' ? (def - .5) * .3 : 0); if (v > bv) { bv = v; best = k; } }
+  return best;
+}
+// nota de cada torre inimiga que já dá para atacar (a de fora vem antes da de dentro)
+function mobScore(b, near) {
+  const m = mobMem(), P = b.tw.P; let tot = 0; const pre = Math.min(2, MOB.fallen) + '|'; for (const q in m.ord) if (q.startsWith(pre)) tot += m.ord[q];
+  const gosto = tot ? (m.ord[mobKey(MOB.fallen, b)] || 0) / (tot + .5) : 0;                            // por onde VOCÊ costuma ir neste momento da partida
+  let onda = 0; for (const u of LW.allies) if (u.alive && u.lane.path === P) onda += Math.min(1, u.lane.s / Math.max(1, b.tw.s)); // robôs nossos já perto dela
+  return gosto * 1.4 + (1 - b.hp / b.maxHp) * 1.1 + Math.min(1, onda / 4) * .5 - P.len / 1400 * .5 + (near === P ? .25 : 0);
+}
+function mobThink() {
+  const V = aiVehicles().filter(v => v.cls === 'tank' || v.cls === 'heli'); if (!V.length) return;
+  const open = []; for (const P of LANE.paths) { if (P.ta !== 'A' || !hostile('A', P.tb)) continue; const L = LW.towers.filter(b => b.alive && b.tw.P === P && tmB(b) === P.tb).sort((a, b) => a.tw.s - b.tw.s); if (L[0]) open.push(L[0]); }
+  // perigo: robôs deles passando do meio de cada pista, e nossas torres feridas
+  let pior = null, pv = .9; for (const P of LANE.paths) { if (P.ta !== 'A') continue; let r = 0; for (const e of enemies) if (e.alive && e.lane && e.lane.path === P && e.lane.team !== 'A' && hostile('A', e.lane.team)) r += Math.max(0, 1 - e.lane.s / (P.len * .5)) * (e.lane.st.lob ? 2 : 1);
+    for (const b of LW.towers) if (b.tw.P === P && b.alive && tmB(b) === 'A') r += (1 - b.hp / b.maxHp) * .8; if (r > pv) { pv = r; pior = P; } }
+  const urg = baseIntegrity() < .5 || pv > 3.2, plan = urg && pior ? 'defender' : MOB.plan;
+  const mine = MOB.lane, rank = open.slice().sort((a, b) => mobScore(b, mine) - mobScore(a, mine)), usada = {};
+  V.forEach((v, i) => { let T = null, D = null, frac = v.hp / v.maxHp;
+    if (v.mobRec ? frac < .85 : frac < .35) { v.mobRec = true; v.mob = { k: 'recuar', P: (v.mob && v.mob.P) || mine || LANE.paths[0], txt: 'recuando p/ reparo' }; return; } v.mobRec = false;
+    if (plan === 'defender' && pior && (i % 2 === 0 || urg)) D = pior;
+    else if (plan === 'juntos' && mine) T = open.find(b => b.tw.P === mine) || rank[0];
+    else if (plan === 'dividir') T = rank.find(b => b.tw.P !== mine && !usada[b.tw.P.nome]) || rank.find(b => b.tw.P !== mine) || rank[0];
+    else T = rank[0];
+    if (D) v.mob = { k: 'defender', P: D, txt: 'defende ' + D.nome };
+    else if (T) { usada[T.tw.P.nome] = 1; v.mob = { k: 'torre', P: T.tw.P, b: T, txt: 'torre ' + T.tw.P.nome }; }
+    else v.mob = { k: 'final', P: mine || LANE.paths[0], txt: 'base inimiga' }; });
+  const t0 = V.find(v => v.mob.k === 'torre'), foco = plan === 'defender' ? 'd' + (pior ? pior.nome : '') : t0 ? t0.mob.b : 'final', txt = plan === 'defender' && pior ? 'Apoio: segurando a pista ' + pior.nome + '.' : t0 ? 'Apoio: ' + (plan === 'juntos' ? 'com você na torre ' : plan === 'dividir' ? 'abrindo outro flanco, torre ' : 'indo na torre ') + mobNome(t0.mob.b) + '.' : 'Apoio: torres abertas. Vá à base inimiga que a gente acompanha!';
+  if (foco !== MOB.foco && G.time - MOB.lastSay > 25 && G.time > 12) { MOB.foco = foco; MOB.lastSay = G.time; radio(txt); } MOB.txt = txt; renderVehPanel();
+}
+// até onde ir na pista (metros a partir da nossa base)
+function mobWant(v) {
+  const o = v.mob, P = o.P, m = mobMem(); if (o.k === 'recuar') return 0;
+  if (o.k === 'defender') { let s = P.len * .3; for (const e of enemies) if (e.alive && e.lane && e.lane.path === P && hostile('A', e.lane.team)) s = Math.min(s, e.lane.s - 55); return Math.max(20, s); }
+  if (o.k === 'torre' && o.b.alive) { const stand = clamp(m.dist, 70, 108), esc = LW.allies.some(u => u.alive && u.lane.path === P && u.lane.s > o.b.tw.s - 115), perto = player && player.alive && Math.hypot(player.pos.x - o.b.pos.x, player.pos.z - o.b.pos.z) < 170;
+    return Math.max(10, o.b.tw.s - (esc || perto || m.junto[1] > m.junto[0] * 2 ? stand : 160)); } // sem robôs na frente, espera fora do alcance da torre (125 m), a não ser que você seja de atacar sozinho
+  const T = baseOf(P.tb), junto = T && player && player.alive && Math.hypot(player.pos.x - T.x, player.pos.z - T.z) < 300; return junto ? P.len : P.len * .7; // base inimiga: só entra com você
+}
+function mobDrive(v, s, dt) { // veículos de chão: base → boca da pista → pelo eixo da pista; troca de pista dando a volta por fora da base
+  if (!LW.on || NET.on || !v.mob || AIM.on) return false;
+  const P = v.mob.P, r = Math.hypot(v.pos.x, v.pos.z), nav = v.mobN || (v.mobN = { P: null, s: 0, side: 0 }); let gx, gz;
+  if (r < 112 && v.hp < v.maxHp && (G.time - (v.hitT ?? -9)) > 4) v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .03 * dt); // reparo dentro da base
+  if (!nav.P) { const a = P.pts[0]; gx = a.x; gz = a.z; if (Math.hypot(v.pos.x - a.x, v.pos.z - a.z) < 14) { nav.P = P; nav.s = 0; } }
+  else if (nav.P !== P) { if (nav.s > 4) { nav.s = Math.max(0, nav.s - 12 * dt); const a = nav.P.pts[clamp(Math.round((nav.s - 10) / 2), 0, nav.P.pts.length - 1)]; gx = a.x; gz = a.z; }
+    else { const a0 = Math.atan2(v.pos.z, v.pos.x), a1 = Math.atan2(P.pts[0].z, P.pts[0].x), da = angDiff(a1, a0); if (Math.abs(da) < .12) { nav.P = P; nav.s = 0; gx = P.pts[0].x; gz = P.pts[0].z; } else { const a = a0 + clamp(da, -.2, .2); gx = Math.cos(a) * 136; gz = Math.sin(a) * 136; } } }
+  else { const want = v.mob.k === 'recuar' ? 0 : mobWant(v); if (v.mob.k === 'recuar' && nav.s < 6) { gx = P.pts[0].x * .72; gz = P.pts[0].z * .72; if (r < 100) return true; }
+    else { const L = {}; nav.s = clamp(nav.s + clamp(want - nav.s, -12 * dt, 12 * dt), 0, P.len); lwAt(P, nav.s, L); const off = ((vehicles.indexOf(v) % 3) - 1) * 4; gx = L.px - L.tz * off; gz = L.pz + L.tx * off; const back = Math.hypot(gx - v.pos.x, gz - v.pos.z); if (back > 26) nav.s -= clamp(want - nav.s, -1, 1) * 12 * dt; } } // o ponto guia espera o veículo
+  const dx = gx - v.pos.x, dz = gz - v.pos.z, d = Math.hypot(dx, dz); if (d > 2.5) {
+    const want = Math.atan2(dx, dz) + nav.side; v.yaw = followAngle(v.yaw, want, 3, 1.8, 0, dt); const sp = Math.min(13, d * 1.5) * Math.max(0, Math.cos(angDiff(want, v.yaw))), nx = v.pos.x + Math.sin(v.yaw) * sp * dt, nz = v.pos.z + Math.cos(v.yaw) * sp * dt;
+    if (!buildings.some(b => b.alive && Math.hypot(nx - b.pos.x, nz - b.pos.z) < b.radius + v.radius && Math.hypot(nx - b.pos.x, nz - b.pos.z) < Math.hypot(v.pos.x - b.pos.x, v.pos.z - b.pos.z))) { v.pos.x = nx; v.pos.z = nz; nav.side *= Math.max(0, 1 - dt * .8); }
+    else nav.side = clamp(nav.side + (nav.side < 0 ? -1 : 1) * 2.4 * dt, -2, 2); }
+  v.pos.y = heightAt(v.pos.x, v.pos.z); aiHull(v, dt); if (!v.def.waterproof) floodStep(v, region.water - v.pos.y, dt); return true;
+}
+function mobHome(v, home) { // helicóptero: mesma decisão, voando direto
+  if (!LW.on || NET.on || !v.mob || AIM.on) return false; if (v.mob.k === 'recuar') { home.x = home.z = 0; home.x = 60; if (Math.hypot(v.pos.x, v.pos.z) < 130 && (G.time - (v.hitT ?? -9)) > 4) v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .002); return true; }
+  const L = {}; lwAt(v.mob.P, clamp(mobWant(v), 0, v.mob.P.len), L); const dx = L.px - v.pos.x, dz = L.pz - v.pos.z, d = Math.hypot(dx, dz) || 1, k = Math.min(1, 60 / d); home.x = v.pos.x + dx * k; home.z = v.pos.z + dz * k; return true;
+}
+// torre (ou prédio da base inimiga) como alvo dos canhões de apoio, quando não há robô inimigo em cima
+function mobTarget(v, cur, gp) {
+  if (!LW.on || NET.on || !v.mob || (v.mob.k !== 'torre' && v.mob.k !== 'final') || (cur && cur.alive && !cur.torre && cur.pos.distanceTo(gp) < 90)) return cur;
+  let b = v.mob.b; if (v.mob.k === 'final') { let bd = 150; b = null; for (const q of buildings) if (q.alive && !q.civil && !q.lane && tmB(q) === v.mob.P.tb) { const d = Math.hypot(q.pos.x - gp.x, q.pos.z - gp.z); if (d < bd) { bd = d; b = q; } } }
+  if (!b || !b.alive) return cur && cur.torre ? null : cur; const D = Math.hypot(b.pos.x - gp.x, b.pos.z - gp.z); if (D > 150) return cur && cur.torre ? null : cur;
+  const a = b.alvo || (b.alvo = { torre: b, get alive() { return b.alive; }, dying: false, hostile: true, mxDef: true, kind: 'torre', def: { air: false, name: b.name }, pos: V3(b.pos.x, bY(b) + Math.min(6, b.height * .5), b.pos.z), vel: V3(), radius: b.radius, maxHp: b.maxHp });
+  return lwLos(gp, a.pos) ? a : cur && cur.torre ? null : cur;
+}
+// comando Ossari: onda de pesados. Em vez de 1 por pista, 2 vão para a pista em que você menos aparece e nenhum para a sua preferida
+function mobHeavy() {
+  if (NET.on || TEAM.on || LANE.paths.length < 3) return null; const m = mobMem(), pres = P => (m.pista[P.nome] || 0) / 300 + (MOB.agora[P.nome] || 0) / 60, t = P => LW.towers.filter(b => b.tw.P === P && b.alive && tmB(b) === 'A').reduce((s, b) => s + b.hp / b.maxHp, 0);
+  const L = LANE.paths.slice().sort((a, b) => pres(a) + t(a) * .4 - pres(b) - t(b) * .4); if (pres(L[2]) - pres(L[0]) < .3) return null; // ainda não conhece você: espalha
+  radio('Inteligência: os Ossari viram a pista ' + L[0].nome + ' com pouca defesa e mandam pesados para lá.'); return new Map([[L[0], 2], [L[1], 1], [L[2], 0]]);
+}
+
 function lwTowerStep(b, dt) {
   const W = b.tw, my = tmB(b), A = my === 'A', T0 = LW_TOWER; W.cd -= dt; W.tT -= dt;
   if (W.tT <= 0) { W.tT = .5; W.tgt = null; let bd = T0.range; const x = b.pos.x, z = b.pos.z, eye = _lwe.set(x, bY(b) + T0.h - .6, z);
@@ -2376,12 +2522,13 @@ function updateLaneWaves(dt) {
     LW.t = LW_EVERY; LW.n++;
     const kinds = TEAM.on ? ['light', 'light'] : ['light', 'light', 'light']; if (LW.n % 3 === 0) kinds.push('heavy'); // 4 equipes: ondas menores (5 pistas)
     const ok = {}; for (const t of TEAM.on ? TEAM.ids : ['A', 'B']) ok[t] = t === 'A' ? baseIntegrity() > .03 : !!baseOf(t) && teamIntegrity(t) > .03;
+    const hv = LW.n % 3 === 0 ? mobHeavy() : null; if (hv) for (const [P, n] of hv) if (ok[P.tb]) for (let i = 0; i < n; i++) LW.q.push({ at: LW.time + 5 + i * 2, P, k: 'heavy', team: P.tb, off: i ? 5 : -5 });
     for (const P of LANE.paths) kinds.forEach((k, i) => { const off = ((i % 3) - 1) * 5;
       if (ok[P.ta]) LW.q.push({ at: LW.time + i * 1.6, P, k, team: P.ta, off });
-      if (ok[P.tb]) LW.q.push({ at: LW.time + i * 1.6, P, k, team: P.tb, off: -off }); });
+      if (ok[P.tb] && !(hv && k === 'heavy')) LW.q.push({ at: LW.time + i * 1.6, P, k, team: P.tb, off: -off }); });
     if (TEAM.on) for (const t of ['B', 'C', 'D']) if (ok[t] && DIP.res[t] >= 220) { // equipe rica (renda ou presente) compra um pesado a mais
       const Ps = LANE.paths.filter(P => P.ta === t || P.tb === t); if (Ps.length) { LW.q.push({ at: LW.time + 5, P: pick(Ps), k: 'heavy', team: t, off: 0 }); DIP.res[t] -= 90; } }
-    if (LW.n === 1) radio(TEAM.on ? 'Ondas nas pistas: cada equipe manda robôs pelas pistas dela, e as da IA também brigam entre si. J abre as alianças.' : 'Ondas nas pistas: robôs aliados saem da sua base, Ossari saem da base B. Ajude onde a sua pista estiver perdendo.');
+    if (LW.n === 1) radio(TEAM.on ? 'Ondas nas pistas: cada equipe manda robôs pelas pistas dela, e as da IA também brigam entre si. J abre as alianças.' : 'Ondas nas pistas: robôs aliados saem da sua base, Ossari saem da base B. Pista azul à esquerda, vermelha no meio, verde à direita: ajude a que estiver perdendo.');
   }
   if (LW.q.length) {
     const nT = { A: 0, B: 0, C: 0, D: 0 }, cap = TEAM.on ? 22 : LW_MAX; for (const a of LW.allies) if (a.alive) nT.A++; for (const e of enemies) if (e.lane && e.alive) nT[e.lane.team]++;
@@ -4178,11 +4325,12 @@ function damageEnemy(e, dmg, src) {
   if (NET.on && e.netV) { if (NET.apply || (G.curSrc === 'lane' && NET.guest)) return; netHurt(e.netV, dmg * (e.netV.def.armor ?? 1)); if (!G.curSrc) { G.hits++; hitMarker(); } return; }
   if (NET.guest && e.kind !== 'power') { if (NET.apply || !e.nid) return; netEv('d', e.nid, Math.round(dmg * 10) / 10); G.hits++; hitMarker(); return; }
   if (e.kind === 'power') { collectPower(e); return; }
+  if (NET.host && NC.on) dmg = coopDmg(e, dmg);
   // escudo da nave-matriz: enquanto houver caças/bombardeiros de escolta, só 15% do dano passa
   if (e.kind === 'dropship') {
     if (G.mission && G.mission.bossTake) dmg *= G.mission.bossTake; // multiplicador de dano da fase (t5: 2×)
     let esc = 0; for (const o of enemies) if (o.alive && !o.dying && (o.kind === 'fighter' || o.kind === 'bomber')) esc++;
-    if (esc) { dmg *= .15; if (G.time - (G.shieldMsg || -99) > 20) { G.shieldMsg = G.time; radio('A matriz está com escudo! Derrube a escolta (' + esc + ' aeronaves) para desligá-lo.'); } }
+    if (esc && !(NC.on && G.mission.coop.baterias)) { dmg *= .15; if (G.time - (G.shieldMsg || -99) > 20) { G.shieldMsg = G.time; radio('A matriz está com escudo! Derrube a escolta (' + esc + ' aeronaves) para desligá-lo.'); } }
   }
   // o apoio enfraquece a matriz/chefe, mas não a derruba: até 30% da vida; o resto é com o jogador
   if ((e.kind === 'dropship' || e.boss) && G.curSrc === 'sup' && player && player.alive) {
@@ -5077,12 +5225,13 @@ function collapseBuilding(b, from) {
   if (tmB(b) === 'A' && !b.lane) { radio(b.name + ' destruído!'); sfx('alarm', 1); }
 }
 function damageBuilding(b, d, from, raw) {
-  if (d <= 0 || NET.ghost) return;
+  if (d <= 0 || NET.ghost) return; if (b.lane && !NET.apply) mobHit(b, d);
   if (NET.guest && !NET.apply) { if (b.alive) { const f = from || b.pos; netEv('b', buildings.indexOf(b), Math.round(d * 10) / 10, Math.round(f.x), Math.round(f.y), Math.round(f.z), raw ? 1 : 0); } else knockWalls(b, from || b.pos, d); return; }
   if (!raw) d /= Math.sqrt(b.res || 1);
   if (!b.alive) { knockWalls(b, from || b.pos, d); return; }
   if (TEAM.on && b.team) dipHit(G.curSrc === 'lane' || G.curOwner === 'e' ? G.curTeam : 'A', tmB(b), d, G.curSrc === 'lane'); // MOBA de alianças: quem bate na base perde a simpatia do dono
   if (!b.civil && tmB(b) === 'A' && (G.curSrc === 'sup' || /_ia_batendo$/.test(G.dmgTag || ''))) d *= .15; // aliados com IA: quase não ferem a própria base
+  if (b.lane && G.curSrc === 'sup' && tmB(b) !== 'A') { d *= .35; if (!b.byP) d = Math.min(d, Math.max(0, b.hp - b.maxHp * .2)); if (d <= 0) return; } // o apoio enfraquece a torre até 20%; dali em diante só depois de você acertá-la também
   { const k = G.curSrc === 'sup' ? 'ia_' + G.curSrcV + '_' + G.curKind : G.curOwner === 'e' ? 'inimigo' : G.curOwner === 'p' ? 'jogador' : (G.dmgTag || 'outro'); (G.bdmg ||= {})[k] = Math.round(((G.bdmg[k] || 0) + Math.min(d, b.hp)) * 10) / 10; }
   if (!b.stage && b.stage !== 0) prepBuilding(b);
   b.hp -= d;
@@ -5720,7 +5869,7 @@ function renderVehPanel() {
   el.style.display = many ? 'grid' : 'flex'; el.style.gridTemplateColumns = many ? `repeat(2, ${full ? 'minmax(150px, 190px)' : 'auto'})` : '';
   el.innerHTML = slots.map((v, i) => { const n = i + 1, nm = NET.on && v.nick ? v.nick.replace(/[&<>"']/g, '') + ' · ' + (VEH_SHORT[v.kind] || '') : many ? (VEH_SHORT[v.kind] || v.def.name) : v.def.name;
     const f = v.alive ? v.hp / v.maxHp : 0, me = v === player, ai = !me && v.alive && !v.nick && supportOn(v);
-    const st = !v.alive ? 'DESTRUÍDO' : me ? 'PILOTANDO' : ai ? 'IA de apoio' : NET.on ? v.nick ? 'jogador' : 'IA de apoio' : 'em espera';
+    const st = !v.alive ? 'DESTRUÍDO' : me ? 'PILOTANDO' : ai ? (LW.on && v.mob && !NET.on ? 'IA: ' + v.mob.txt : 'IA de apoio') : NET.on ? v.nick ? 'jogador' : 'IA de apoio' : 'em espera';
     const col = f > .5 ? '#6f6' : f > .25 ? '#fc4' : '#f54';
     return `<div data-k="${n}" style="cursor:pointer;min-width:${full ? 150 : many ? 104 : 92}px;max-width:${full ? 210 : many ? 124 : 118}px;padding:${many ? '4px 7px' : '6px 9px'};background:${me ? '#0b3a2acc' : '#071418cc'};border:1px solid ${me ? '#6fe' : '#3a6a70'};border-radius:6px">
       <b style="color:#ffd66b">${keyLabel(n)}</b> <b>${nm}</b> <span style="float:right;color:${col}">${Math.ceil(f * 100)}%</span><div style="font-size:10px;opacity:.8">${st}</div>
@@ -6600,6 +6749,7 @@ function supportStep(v, dt) {
     }
     s.tgt = best;
   }
+  if (v.mob) s.tgt = mobTarget(v, s.tgt, gp);
   const e = s.tgt;
   v.heat = v.heat || 0; v.overT = v.overT || 0;
   if (v.overT > 0) { v.overT -= dt; if (v.overT <= 0) v.heat = 0; }
@@ -6659,6 +6809,7 @@ function coverAz(cls) {
 }
 function tankGuard(v, s, dt) {
   if (v.rescuing) return; // Bigfoot no resgate: quem dirige é o rescueDrive
+  if (!v.escort && mobDrive(v, s, dt)) return; // MOBA: vai pela pista que a IA escolheu
   if (v.escort && v.escort.drive) return; // comboio aliado na estrada: quem dirige é o mxDrive
   if (v.escort) s.guard = (s.gEsc ||= V3()).copy(v.escort.goal); // comboio aliado: o ponto vem da fase
   else if (hunting(v) && !v.sup.tgt.def.air) { const e = v.sup.tgt, d = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z); if (d > 120) s.guard = V3(e.pos.x - (e.pos.x - v.pos.x) / d * 100, 0, e.pos.z - (e.pos.z - v.pos.z) / d * 100); }
@@ -6680,6 +6831,7 @@ function hunting(v) { return AIM.on && AIM.target >= .7 && v.sup && v.sup.tgt &&
 function heliEvade(v, s, dt) {
   const home = v.home || (v.home = v.pos.clone());
   if (v.escort) home.copy(v.escort.goal); // comboio aliado: posição dada pela fase
+  else if (mobHome(v, home)) { }
   else if ((s.hT = (s.hT || 0) - dt) <= 0 && !hunting(v)) { s.hT = 6; const az = coverAz('heli') * DEG; home.set(Math.sin(az) * 140, home.y, Math.cos(az) * 140); }
   if (!v.escort && hunting(v)) { const e = v.sup.tgt, d = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z); if (d > 140) { const k = Math.min(1, dt * .5); home.x += (e.pos.x - home.x) * k * (1 - 120 / d); home.z += (e.pos.z - home.z) * k * (1 - 120 / d); } }
   let gy = heliGround(v) + 30;
@@ -8521,6 +8673,7 @@ function updateMarks() {
     el.children[1].textContent = label + (wait ? ' · em espera' : ' · ' + Math.ceil(f * 100) + '%');
     const bar = el.children[2].firstChild; bar.style.width = (f * 100) + '%'; bar.style.background = foe || f > .5 ? col : f > .25 ? '#ffc14a' : '#ff5a4a';
   };
+  if (G.state === 'play') coopMarks(show);
   if (G.state === 'play' && S.allyMarks !== false) {
     for (const v of vehicles) if (v !== player && v.alive) show(_mk.copy(v.pos).setY(v.pos.y + v.def.cam.pivot * .6), (v.radius || 4) * 1.6, v.nick || v.def.name, v.hp / v.maxHp, true, !v.net && !supportOn(v), !!v.team && v.team !== 'A');
     for (const b of buildings) if (!b.civil && b.alive && tmB(b) === 'A') { const top = bY(b) + b.height * (b.mesh ? b.mesh.scale.y : 1) + 2; show(_mk.set(b.pos.x, top, b.pos.z), b.radius, b.name, Math.max(0, b.hp) / b.maxHp, false); }
@@ -8984,7 +9137,7 @@ const ARCADE = { id: 'arcade', title: 'Arcade', arcade: true, objectives: [{ typ
 const MOBA_TEST = { id: 'moba', cat: 'moba', title: 'MOBA · fase de testes', moba: true, sandbox: true, remote: true, preset: 'Noite Ossari (retrô)',
   vehicles: ['tank', 'corisco', 'bigfoot', 'heli', 'turret'],
   objectives: [{ type: 'protect', min: .01, label: 'Sua base (A)' }, { type: 'baseB', label: 'Base inimiga (B): siga as luzes da pista' }], waves: [],
-  hints: [{ t: 3, txt: 'MOBA (teste): até três pistas saem pelas saídas da sua base; as luzinhas piscam no sentido da base inimiga, uma cópia espelhada da sua cercada pelo anel vermelho (B no radar). Destrua os prédios dela. Teclas numéricas trocam de veículo; Esc sai.' }] };
+  hints: [{ t: 3, txt: 'MOBA (teste): três pistas saem da sua base: azul à esquerda, vermelha no meio e verde à direita. As luzes piscam no sentido da base inimiga, uma cópia espelhada da sua cercada pelo anel vermelho (B no radar). Destrua os prédios dela. Teclas numéricas trocam de veículo; Esc sai.' }] };
 
 const MOBA_ALI = { id: 'moba4', cat: 'moba', title: 'MOBA · Alianças (4 equipes)', moba: true, teams: 4, sandbox: true, remote: true, preset: 'Noite Ossari (retrô)',
   vehicles: ['tank', 'corisco', 'bigfoot', 'heli', 'turret'],
@@ -9030,6 +9183,7 @@ function startMission(m, arcadeVeh) {
   resetResources(); G.tech = {}; if (TECH.el) { TECH.open = false; TECH.el.style.display = 'none'; } hideBanner(); clearRepairs(); G.crashFail = null; G.rotorMsgT = 0; G.techs = 1; G.supOn = {}; G.failReason = ''; G.bossFloorMsg = false; G.coverBase = undefined; G.waveRot = 0; G.wavePincer = false; G.waveGround = undefined; // começa com 1 técnico
   RESC.on = false;
   try { mxSetup(m); } catch (err) { console.error('[missões] mxSetup', err); }
+  try { coopSetup(m); } catch (err) { console.error('[cooperativa] coopSetup', err); }
   try { lwSetup(m); } catch (err) { console.error('[MOBA] lwSetup', err); LW.on = false; }
   if (TEAM.on && G.res) G.res.minerio = 200; // alianças: começa com 200 de minério para negociar
   loadInfantry().then(() => { if (NET.guest) return; for (const u of INF.units) world.remove(u.m); INF.units.length = 0; if (G.state === 'play') { spawnInfantry(Math.max(1, G.techs || 1)); if (G.mission && G.mission.rescue) {
@@ -9278,7 +9432,7 @@ function missionStep(dt) {
       if (G.clearT >= (w.delay || 3) || waveDelay >= (w.after || 40)) go = true; }
     else if (typeof w.at === 'string') go = !!(MX && MX.flag[w.at] !== undefined && G.time - MX.flag[w.at] >= (w.delay || 0)); // onda por evento da fase ('def', 'lift', 'move'...)
     else if (G.time >= w.at) go = true;
-    if (go) { spawnWave(w); waveIdx++; waveDelay = 0; G.clearT = 0; }
+    if (go) { if (w.grupos) coopWave(w); else spawnWave(w); waveIdx++; waveDelay = 0; G.clearT = 0; }
   }
   // dicas
   if (m.hints && hintIdx < m.hints.length && G.time >= m.hints[hintIdx].t) { showHint(m.hints[hintIdx].txt); hintIdx++; }
@@ -9309,13 +9463,13 @@ function missionStep(dt) {
     }
   }
   cargoTick(dt);
-  mxStep(dt);
+  mxStep(dt); if (NC.on) coopStep(dt);
   if (RESC.on) rescueStep(dt, m);
   if (TRIAL.on) trialStep(dt);
   const integ = baseIntegrity();
   const prot = objectives.find(o => o.type === 'protect');
   if (!G.ended && prot && integ < prot.min) { G.failT = 2.5; G.failReason = m.arcade ? 'A base caiu na onda ' + G.wave + '.' : 'A base foi destruída.'; G.ended = true; }
-  if (!G.ended && !m.arcade && !m.sandbox && objectives.filter(o => o.type !== 'protect').every(o => o.done)) { // teste livre (MOBA): não termina sozinho
+  if (!G.ended && !m.arcade && !m.sandbox && objectives.filter(o => o.type !== 'protect' && o.type !== 'portao').every(o => o.done)) { // teste livre (MOBA): não termina sozinho
     G.ended = true; G.winT = 2.5; showBanner('MISSÃO CUMPRIDA'); sfx('beep'); if (TRIAL.on) trialSummary();
     // objetivo cumprido: o que sobrou do ataque se autodestrói (sem pontos) — não fica inimigo nem quadrado no fim
     let left = 0; for (const e of enemies) if (e.alive && !e.dying) { e.selfDestruct = rand(.15, 1.8); left++; }
@@ -9509,6 +9663,9 @@ function updateHud(dt) {
     if (o.type === 'kill') t += ` (${Math.min(o.prog, o.n)}/${o.n})`;
     if (o.type === 'reach') t += ` (${o.idx}/${o.pts.length})`;
     if (o.type === 'protect') { const ig = baseIntegrity(); t += ` · ${Math.round(ig * 100)}%`; if (ig < o.min + .15) li.className = 'bad'; }
+    if (o.type === 'portao') { t += ` · ${o.prog}%`; if (o.prog < 35) li.className = 'bad'; }
+    if (o.type === 'zona') t += ` (${o.prog}/${o.n} s)`;
+    if (o.type === 'baterias') t += ` (${Math.floor(o.prog / 100)}/2)` + (!o.done && o.prog >= 100 ? ` · a outra em ${o.prog % 100} s` : '');
     if (o.type === 'baseB') t += ` · ${Math.round(baseBIntegrity() * 100)}%`;
     if (o.type === 'aliancas') t += ' · ' + TEAM.ids.filter(x => x !== 'A').map(x => x + ' ' + Math.round(teamIntegrity(x) * 100) + '%' + (hostile('A', x) ? '' : ' 🤝')).join(' · ');
     if (o.type === 'waves' && !G.mission.arcade) t += ` (${Math.min(waveIdx, G.mission.waves.length)}/${G.mission.waves.length})`;
@@ -9527,7 +9684,7 @@ function updateHud(dt) {
   const tip = $('tip');
   if (vehicles.length > 1) {
     const near = vehicles.find(o => o !== v && o.alive && o.pos.distanceTo(v.pos) < ((v.cls === 'turret' || o.cls === 'turret') ? 60 : 22));
-    if (near && !NET.on) { tip.textContent = 'F: assumir ' + near.def.name; tip.style.display = 'block'; } else tip.style.display = 'none';
+    const nt = netTip(); if (nt) { tip.textContent = nt; tip.style.display = 'block'; } else if (near && !NET.on) { tip.textContent = 'F: assumir ' + near.def.name; tip.style.display = 'block'; } else tip.style.display = 'none';
   } else tip.style.display = 'none';
   drawRadar();
 }
@@ -9587,10 +9744,9 @@ function drawRadar() {
     const fx = dx * Math.sin(yaw) + dz * Math.cos(yaw), rx = -(dx * Math.cos(yaw) - dz * Math.sin(yaw));
     const r = sc(d); return [rx / d * r, -fx / d * r, d];
   };
-  if (LANE.on && LANE.pts.length) { // MOBA: as pistas como faixas âmbar contínuas (o anel de alcance é que é tracejado) e o local da base inimiga (B)
-    c.beginPath(); for (const pa of LANE.paths) for (let i = 0; i < pa.pts.length; i += 4) { const [x, y] = toR(pa.pts[i]); if (i) c.lineTo(x, y); else c.moveTo(x, y); }
-    c.lineCap = c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,150,40,.22)'; c.lineWidth = 7 * K; c.stroke();
-    c.strokeStyle = 'rgba(255,178,58,.75)'; c.lineWidth = 1.2 * K; c.stroke(); c.lineCap = 'butt'; c.lineJoin = 'miter';
+  if (LANE.on && LANE.pts.length) { // MOBA: as pistas como faixas contínuas, cada uma na sua cor (o anel de alcance é que é tracejado) e o local da base inimiga (B)
+    c.lineCap = c.lineJoin = 'round'; for (const pa of LANE.paths) { c.beginPath(); for (let i = 0; i < pa.pts.length; i += 4) { const [x, y] = toR(pa.pts[i]); if (i) c.lineTo(x, y); else c.moveTo(x, y); }
+      c.strokeStyle = pa.hex; c.globalAlpha = .25; c.lineWidth = 7 * K; c.stroke(); c.globalAlpha = .9; c.lineWidth = 1.6 * K; c.stroke(); } c.globalAlpha = 1; c.lineCap = 'butt'; c.lineJoin = 'miter';
     for (const T of XBASES) { if (!T.on) continue; const [bx, by] = toR(T), ally = !hostile('A', T.team); // cada base da IA: anel e letra na cor da equipe (aliada: anel duplo)
       c.strokeStyle = TEAM.on ? TEAM.hex[T.team] : 'rgba(255,70,50,.95)'; c.lineWidth = 2 * K; c.beginPath(); c.arc(bx, by, 6 * K, 0, TAU); c.stroke();
       if (ally) { c.beginPath(); c.arc(bx, by, 9 * K, 0, TAU); c.stroke(); }
@@ -9938,7 +10094,7 @@ $('btnRestart').onclick = () => NET.on ? radio('No multijogador a partida recome
 $('btnQuit').onclick = () => { if (NET.on) { netStop(); Rede.saiSala(); } toMenu(); };
 $('btnRetry').onclick = () => G.mission.arcade ? startMission(ARCADE, G.arcadeVeh) : startMission(G.mission);
 $('btnNext').onclick = () => { const L = campList(G.mission), i = L.indexOf(G.mission); renderCampaign(); openBrief(L[i + 1]); G.state = 'menu'; };
-$('btnResMenu').onclick = () => { if (NET.on) { netStop(); toMenu(); if (Rede.R.sala) { showScreen('sSala'); netRoom(); } } else toMenu(); };
+$('btnResMenu').onclick = () => { if (NET.on) { netStop(); toMenu(); if (Rede.R.sala) { if (Rede.R.dono && NET.prox && Rede.R.sala.modo === 'coop') Rede.mudaSala({ missao: NET.prox }); showScreen('sSala'); netRoom(); } NET.prox = null; } else toMenu(); };
 function toMenu() {
   wearSave(); WEAR.key = ''; WEAR.data.fill(0); WEAR.acc.fill(0); WEAR.tex.needsUpdate = true; beamOff(); // o menu não herda o chão gasto nem o feixe da fase
   clearEntities(); LANE.want = false; LANE.teams = 2; TEAM.on = false; if (DIP.el) { DIP.open = false; DIP.el.style.display = 'none'; } if (TECH.el) { TECH.open = false; TECH.el.style.display = 'none'; } buildWorld(REGIONS[0]); G.state = 'menu'; MAI.strat = null; G.paused = false; G.guide = false; $('guide').style.display = 'none';
@@ -10607,7 +10763,7 @@ function frame() {
 // vira a "A" dele e mira, radar, recursos e marcadores funcionam sem mudar nada.
 const netSw = t => NET.eq === 'A' ? t : t === 'A' ? NET.eq : t === NET.eq ? 'A' : t;
 const NET_J = ['hull', 'body', 'turret', 'yaw', 'pitch', 'rws', 'rwsYaw'];
-const NET_COOP = ['t2', 't3', 't4', 't5', 't6', 't7', 't8', 't9'];
+const NET_COOP = ['c1', 'c2', 'c3', 'c4', 'c5', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9'];
 const r1 = x => Math.round(x * 10) / 10, r3 = x => Math.round(x * 1000) / 1000, fin = (...a) => a.every(Number.isFinite);
 const _netQ = new THREE.Quaternion(), _netV = V3();
 function netJoints(v) { return v.nj || (v.nj = NET_J.map(k => v.m[k]).filter((o, i, a) => o && o.isObject3D && o !== v.group && a.indexOf(o) === i)); }
@@ -10629,7 +10785,7 @@ function netBegin() {
   const cfg = { k: 'comeca', modo: s.modo, missao: s.missao, mapa: s.mapa, clima: s.clima, seed: 1 + (Math.random() * 1e9 | 0), rost: rost.slice(0, VEH_MAX) };
   Rede.partida(true); Rede.manda(cfg); netStart(cfg);
 }
-const netMission = (modo, id) => modo === 'moba' ? MOBA_TEST : modo === 'moba4' ? MOBA_ALI : MISSIONS.find(m => m.id === id && NET_COOP.includes(m.id)) || MISSIONS.find(m => m.id === 't3');
+const netMission = (modo, id) => modo === 'moba' ? MOBA_TEST : modo === 'moba4' ? MOBA_ALI : COOP.find(m => m.id === id) || MISSIONS.find(m => m.id === id && NET_COOP.includes(m.id)) || MISSIONS.find(m => m.id === 't3');
 function netStart(c) {
   if (!c || !Array.isArray(c.rost) || !Number.isFinite(c.seed) || c.rost.length > VEH_MAX || c.rost.some(r => !r || !Object.hasOwn(MAKE, r.kind) || !['A', 'B'].includes(r.eq))) return;
   const host = Rede.R.dono, me = c.rost.findIndex(r => r.id === Rede.R.eu); if (me < 0) return;
@@ -10671,11 +10827,13 @@ function netProxy(v) { // veículo de jogador inimigo também entra na lista de 
 }
 function netDropProxy(v) { const i = enemies.indexOf(v.proxy); if (i >= 0) enemies.splice(i, 1); v.proxy = null; if (G.lock && G.lock.netV === v) { G.lock = null; G.locked = false; G.lockP = 0; } if (G.sel && G.sel.netV === v) G.sel = null; }
 // veículo novo no lugar do destruído. As luzes do velho saem e as do novo entram juntas: o número de luzes não muda (não recompila)
-function netRespawn(i) {
+function netRespawn(i, at) { // at = [x, z]: volta onde caiu (socorrido por um amigo), com 60% da vida
   const old = vehicles[i]; if (!old) return null; const gen = old.gen + 1; netDropProxy(old); old.wreckFall = null; old.alive = false;
   world.remove(old.group); for (let k = VEH_LIGHTS.length - 1; k >= 0; k--) if (VEH_LIGHTS[k].v === old) VEH_LIGHTS.splice(k, 1);
   const blind = G.tech && G.tech.blind; if (blind && i !== NET.me) G.tech.blind = false;
-  const v = createVehicle(old.kind); if (blind) G.tech.blind = true; vehicles.pop(); vehicles[i] = v; v.gen = gen; netDress(v, i); disposeDeep(old.group);
+  const v = createVehicle(old.kind); if (blind) G.tech.blind = true; vehicles.pop(); vehicles[i] = v; v.gen = gen; netDress(v, i);
+  if (at) { v.pos.y += heightAt(at[0], at[1]) - heightAt(v.pos.x, v.pos.z); v.pos.x = at[0]; v.pos.z = at[1]; v.hp = v.maxHp * .6; }
+  disposeDeep(old.group);
   if (i === NET.me) { player = v; G.camInit = false; G.lock = null; G.locked = false; G.zoom = 1; G.autoAim = false; G.autoTgt = null; G.crashFail = null; G.failT = 0; camera.position.copy(v.pos).add(_a.set(0, 8, -15)); hideBanner(); }
   applyVehLights(); renderVehPanel(); return v;
 }
@@ -10708,7 +10866,7 @@ function netVehIn(l, from) {
   if (!Array.isArray(l)) return;
   for (const r of l) { if (!Array.isArray(r) || !fin(...r) || r.length < 17) continue; const i = r[0]; let v = vehicles[i]; const R = NET.rost[i]; if (!v || !R || i === NET.me || (NET.host && (R.ai || R.id !== from))) continue;
     if (r[1] > v.gen && r[2]) { v = netRespawn(i); v.gen = r[1]; } else if (r[1] < v.gen) continue;
-    if (!v.alive) continue; v.hp = r[3]; v.maxHp = Math.max(1, r[4]); if (!r[2]) { if (NET.host) v.nrow = r; netKillVeh(v); continue; }
+    if (!v.alive) { if (!r[2]) { v.fell = [r[5], r[7]]; if (NET.host) v.nrow = r; } continue; } v.hp = r[3]; v.maxHp = Math.max(1, r[4]); if (!r[2]) { if (NET.host) v.nrow = r; netKillVeh(v); continue; }
     v.np = { r, t: performance.now() }; if (NET.host) v.nrow = r; }
 }
 function netVehStep(v, dt) {
@@ -10760,11 +10918,13 @@ function netEvIn(l, from) {
     if (k === 'x' || k === 'm') { const o = NET.env[a]; if (NET.host) rel.push(x); if (!o || !o.alive) continue; NET.apply = true; try { if (k === 'x') destroyEnv(o, V3(o.x + rand(-1, 1), o.y, o.z + rand(-1, 1)), !!b); else if (fin(b, c)) propMove(o, b - o.x, c - o.z); } finally { NET.apply = false; } }
     else if (k === 'h') { const v = vehicles[a]; if (!v || !(b > 0) || b > 5000) continue; if (a === NET.me) damagePlayer(b); else if (NET.host) hurtVehicle(v, b / (v.net ? (v.def.armor ?? 1) : 1)); }
     else if (NET.host) {
+      if (k === 'M') { coopMark(NET.map.get(a), from); continue; }
       if (k !== 'q' && !(b > 0)) continue;
       const own = NET.rost.find(r => r.id === from); G.curSrc = 'net'; G.curSrcV = from; G.curOwner = 'p'; G.curTeam = own ? own.eq : 'A';
       try { if (k === 'd') { const e = NET.map.get(a); if (e && b < 5000) { if (e.laneUnit) lwHurt(e, b); else damageEnemy(e, b); } }
         else if (k === 'b') { const q = buildings[a]; if (q && b < 20000) damageBuilding(q, b, fin(c, d, f) ? V3(c, d, f) : q.pos.clone(), !!x[6]); }
         else if (k === 'q') { const e = NET.map.get(a); if (e && e.kind === 'power') { NET.map.delete(a); netEv('k', a, 2); removeEnemy(e); } } } finally { G.curSrc = G.curSrcV = G.curOwner = G.curTeam = null; } }
+    else if (k === 'M') { const e = NET.map.get(a); if (typeof b === 'string') coopMark(e, b); }
     else if (k === 'n') netNew(...x.slice(1)); else if (k === 'k') netGone(a, b); else if (k === 'r') netGone(a, 2);
     else if (k === 'b') netBld(a, b); else if (k === 'o') netObjIn(x);
     else if (k === 'a' && a && fin(a.A, a.B, a.C, a.D)) { Object.assign(TEAM.grp, { A: a.A, B: a.B, C: a.C, D: a.D }); dipSync(); } }
@@ -10786,7 +10946,13 @@ function netFrame(dt) {
   if (NET.guest) { for (const e of enemies) netEntStep(e, dt); for (const u of LW.allies) netEntStep(u, dt);
     if (player && player.alive) for (const e of enemies.slice()) if (e.kind === 'power' && e.alive && e.pos.distanceTo(player.pos) < 9) collectPower(e); }
   // veículo destruído: volta sozinho na vaga da base
-  if (player && !player.alive && !NET.over && !G.ended) { if (!NET.resp) NET.resp = now + (NET.modo === 'coop' ? 12000 : 8000); const s = Math.ceil((NET.resp - now) / 1000); if (s > 0) showBanner('NOVO VEÍCULO EM ' + s); else { NET.resp = 0; netRespawn(NET.me); } } else NET.resp = 0;
+  if (player && !player.alive && !NET.over && !G.ended) { const co = NET.modo === 'coop', at = [player.pos.x, player.pos.z];
+    if (!NET.resp) { NET.resp = now + (co ? (G.mission.coop && G.mission.coop.volta || 12) * 1000 : 8000); NET.soc = 0; }
+    const help = co && vehicles.find(v => v !== player && v.nick && v.alive && netHelpD(at, v)); NET.soc = help ? NET.soc + dt : Math.max(0, NET.soc - dt);
+    const s = Math.ceil((NET.resp - now) / 1000), dry = heightAt(at[0], at[1]) > region.water + .5;
+    if (NET.soc >= 3) { NET.resp = 0; netRespawn(NET.me, dry ? at : null); radio(help ? help.nick + ' pôs você de pé!' : 'De volta ao combate!'); }
+    else if (s > 0) showBanner(help ? 'SOCORRO: ' + Math.round(NET.soc / 3 * 100) + '%' : 'NOVO VEÍCULO EM ' + s); else { NET.resp = 0; netRespawn(NET.me); } } else NET.resp = 0;
+  coopFrame(dt);
   if (now - NET.tV >= 50) { NET.tV = now; netFlushShots(); if (NET.guest) { netFlushEv(); Rede.manda({ k: 's', v: [netVehRow(player)] }, true); } }
   if (!NET.host) return;
   if (now - NET.tE >= 66) { NET.tE = now; netEntsOut(); }
@@ -10794,7 +10960,7 @@ function netFrame(dt) {
   if (now - NET.tO >= 500) { NET.tO = now; const o = [objectives.map(q => [q.prog || 0, q.done ? 1 : 0]), G.kills, G.score, G.wave || 0], s = JSON.stringify(o); if (s !== NET.obj) { NET.obj = s; netEv('o', ...o); }
     if (TEAM.on) { const g = JSON.stringify(TEAM.grp); if (g !== NET.grp) { NET.grp = g; netEv('a', { ...TEAM.grp }); } } }
 }
-function netGo() { NET.wait = false; hideBanner(); radio(NET.modo === 'coop' ? 'Todos prontos. Missão em conjunto: se o veículo cair, outro sai da base em 12 s.' : 'Todos prontos. Destruiu o veículo? Outro sai da base em 8 s.'); lockPointer(); }
+function netGo() { NET.wait = false; hideBanner(); radio(NET.modo === 'coop' ? 'Todos prontos. Missão em conjunto: quem cair volta da base em ' + (G.mission.coop && G.mission.coop.volta || 12) + ' s, ou na hora se um amigo parar ao lado.' : 'Todos prontos. Destruiu o veículo? Outro sai da base em 8 s.'); lockPointer(); }
 function netGuestMission(dt) { // convidado: o anfitrião cuida de ondas, objetivos e fim
   const m = G.mission; G.time += dt; updateResources(dt); G.failT = 0;
   if (m.hints && hintIdx < m.hints.length && G.time >= m.hints[hintIdx].t) { if (!m.moba) showHint(m.hints[hintIdx].txt); hintIdx++; }
@@ -10805,7 +10971,7 @@ function netHostMission() {
   if (NET.modo === 'coop') { if (!vehicles.some((v, i) => NET.rost[i].id && !NET.rost[i].ai && v.alive)) { G.ended = true; G.failT = 2.5; G.failReason = 'Todos os jogadores caíram ao mesmo tempo.'; } }
   else if (objectives.some(o => o.type !== 'protect' && o.done)) { G.ended = true; G.winT = 2.5; showBanner('VITÓRIA'); }
 }
-function netEnd(win) { if (NET.over) return; NET.over = true; const pl = {}; for (const r of NET.rost) if (!r.ai && r.nick) pl[r.nick] = NET.pl[r.id] || 0; NET.placar = pl; if (NET.host) { netFlushEv(); Rede.manda({ k: 'fim', win: !!win, por: G.failReason || '', pl, t: r1(G.time) }); } Rede.partida(false); }
+function netEnd(win) { if (NET.over) return; NET.over = true; { const i = coopIdx(G.mission.id); if (win && i >= 0) { if (i + 1 > (+store.get('ch_coop', 0) || 0)) store.set('ch_coop', i + 1); NET.prox = COOP[i + 1] && COOP[i + 1].id; } } const pl = {}; for (const r of NET.rost) if (!r.ai && r.nick) pl[r.nick] = NET.pl[r.id] || 0; NET.placar = pl; if (NET.host) { netFlushEv(); Rede.manda({ k: 'fim', win: !!win, por: G.failReason || '', pl, t: r1(G.time) }); } Rede.partida(false); }
 function netStop() { const was = NET.on; Object.assign(NET, { on: false, guest: false, host: false, wait: false, apply: false, ghost: false, fwd: false, eq: 'A', seed: 0 }); if (NET.map) NET.map.clear(); NET.q = []; NET.shots = []; return was; }
 function netLeft(id, nick) { if (!NET.on) return; NET.rost.forEach((r, i) => { if (r.id !== id || r.ai) return; r.id = ''; const v = vehicles[i]; if (v) { v.net = 'fora'; if (G.state === 'play') netKillVeh(v); } }); NET.ready.delete(id); if (G.state === 'play') radio((nick || 'Um jogador') + ' saiu da partida.'); }
 const netName = id => { const j = Rede.R.sala && Rede.R.sala.jog.find(q => q.id === id); return j ? j.nick : ''; };
@@ -10829,10 +10995,127 @@ Rede.R.aoJogo = (from, x) => {
 { let w = null, last = 0; const tick = () => { if (!NET.on || !document.hidden || G.loading) { last = 0; return; } const n = performance.now(), dt = Math.min(.1, last ? (n - last) / 1000 : 1 / 30); last = n; if (G.state === 'play' && !NET.wait) simStep(dt > .05 ? 2 : 1, dt > .05 ? dt / 2 : dt); netFrame(dt); };
   document.addEventListener('visibilitychange', () => { if (document.hidden && NET.on && !w) { const u = URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),33)'])); w = new Worker(u); URL.revokeObjectURL(u); w.onmessage = tick; } else if (!document.hidden && w) { w.terminate(); w = null; last = 0; } }); }
 
+// ============================================================ CAMPANHA COOPERATIVA (proposta em CAMPANHA-COOPERATIVA.md)
+// Missões feitas para equipe. Tudo é decidido no anfitrião; o convidado recebe os números pelos objetivos (prog/done).
+// Os lugares (portões, pontos, baterias) saem da semente da partida: iguais em todos os PCs.
+const NC = { on: false, gates: [], zones: [], bats: [], dirs: [], aim: null, aimT: 0, msgT: {} };
+const COOP = [
+  { id: 'c1', cat: 'coop', title: 'Dois Portões', vehicles: [], preset: 'Savana em faixas', heat: .5, dirs: 2, gates: true, waveMul: 1, coop: { portoes: 2 },
+    papeis: 'Cada um segura um portão. Combinem quem fica em qual.',
+    brief: 'Duas colunas Ossari chegam ao mesmo tempo, uma por portão. Inimigo perto do portão vai derrubando a defesa dele; se um portão cair, a missão acaba.',
+    objectives: [{ type: 'waves', label: 'Detenham as três ondas' }, { type: 'portao', i: 0, label: 'Portão Alfa' }, { type: 'portao', i: 1, label: 'Portão Bravo' }, { type: 'protect', min: .3, label: 'Base acima de 30%' }],
+    waves: [{ at: 6, grupos: [{ lado: 0, spawn: { buggy: 3 } }, { lado: 1, spawn: { buggy: 3 } }], msg: 'Saqueadores nos dois portões! Um de vocês em cada lado.' },
+      { at: 'clear', delay: 6, after: 75, grupos: [{ lado: 0, spawn: { crawler: 2, buggy: 2 } }, { lado: 1, spawn: { crawler: 2, fighter: 2 } }], msg: 'Rastejadores nos dois portões, com caças no Bravo!' },
+      { at: 'clear', delay: 6, after: 75, grupos: [{ lado: 0, spawn: { crawler: 3, fighter: 2 } }, { lado: 1, spawn: { crawler: 3, buggy: 2 } }], msg: 'Última onda! Segurem os dois portões.' }],
+    hints: [{ t: 2, txt: 'Os portões Alfa e Bravo aparecem marcados na tela. Cada um cuida de um.' }, { t: 30, txt: 'Fique perto do portão sem inimigos por perto: a defesa dele se recupera aos poucos.' }] },
+  { id: 'c2', cat: 'coop', title: 'Céu e Chão', vehicles: [], preset: 'Ártico âmbar', heat: .55, dirs: 3, airDirs: 3, waveMul: 1, coop: {},
+    papeis: 'Asa: Helicóptero ou Caça contra as naves. Frente: Tanque ou Bigfoot contra a coluna.',
+    brief: 'As naves vêm de um lado e os blindados do outro. Quem tentar cobrir os dois não chega a tempo em nenhum.',
+    objectives: [{ type: 'waves', label: 'Detenham as três ondas' }, { type: 'protect', min: .4, label: 'Base acima de 40%' }],
+    waves: [{ at: 5, grupos: [{ lado: 0, spawn: { crawler: 2, buggy: 2 } }, { lado: 0, giro: 160, spawn: { fighter: 3 } }], msg: 'Coluna pela frente e caças por trás!' },
+      { at: 'clear', delay: 6, after: 80, grupos: [{ lado: 1, spawn: { crawler: 3, buggy: 2 } }, { lado: 1, giro: 160, spawn: { bomber: 1, fighter: 3 } }], msg: 'Um Colosso com escolta de um lado, blindados do outro!' },
+      { at: 'clear', delay: 6, after: 80, grupos: [{ lado: 2, spawn: { crawler: 4, buggy: 2 } }, { lado: 2, giro: 160, spawn: { bomber: 2, fighter: 3, drone: { n: 3, far: true } } }], msg: 'Ataque final pelos dois lados!' }],
+    hints: [{ t: 2, txt: 'Dividam: um olha o céu, o outro segura o chão.' }] },
+  { id: 'c3', cat: 'coop', title: 'Olhos do Artilheiro', vehicles: [], preset: 'Oceano noturno', heat: .5, dirs: 2, airDirs: 2, waveMul: 1, coop: { marca: true },
+    papeis: 'Um marca: mantém a mira no alvo por 1 segundo. O outro atira no alvo marcado.',
+    brief: 'Os Ossari usam um casco que espalha o tiro. Um alvo marcado por um companheiro perde essa proteção por 8 segundos. Ninguém marca para si mesmo.',
+    objectives: [{ type: 'waves', label: 'Destruam as três ondas de casco escuro' }, { type: 'protect', min: .35, label: 'Base acima de 35%' }],
+    waves: [{ at: 8, grupos: [{ lado: 0, spawn: { crawler: 2, buggy: 2 } }], msg: 'Casco escuro a caminho! Um mira e marca, o outro atira.' },
+      { at: 'clear', delay: 6, after: 90, grupos: [{ lado: 1, spawn: { crawler: 3 } }, { lado: 0, spawn: { fighter: 2 } }], msg: 'Rastejadores e caças de casco escuro!' },
+      { at: 'clear', delay: 6, after: 90, grupos: [{ lado: 0, spawn: { crawler: 2, bomber: 1 } }, { lado: 1, spawn: { crawler: 2, buggy: 2 } }], msg: 'Última onda, com um Colosso escuro!' }],
+    hints: [{ t: 2, txt: 'Mantenha a mira em cima do inimigo por 1 segundo para marcá-lo para o seu amigo. Não precisa atirar.' }, { t: 14, txt: 'Alvo MARCADO por um amigo: seus tiros causam muito mais dano nele.' }] },
+  { id: 'c4', cat: 'coop', title: 'Socorro na Pista', vehicles: ['turret'], preset: 'Crepúsculo vermelho', heat: .6, dirs: 2, airDirs: 2, waveMul: 1, coop: { zonas: 2, volta: 40 },
+    papeis: 'Fiquem juntos. Quem cair só volta rápido se o outro chegar perto.',
+    brief: 'Dois pontos avançados, longe da base, precisam ser segurados. O reforço demora 40 segundos, mas um companheiro parado ao lado do veículo caído o põe de pé em 3.',
+    objectives: [{ type: 'zona', i: 0, n: 45, label: 'Segurem o primeiro ponto' }, { type: 'zona', i: 1, n: 60, label: 'Segurem o segundo ponto' }, { type: 'protect', min: .3, label: 'Base acima de 30%' }],
+    waves: [{ at: 20, grupos: [{ zona: 1, spawn: { buggy: 3, crawler: 1 } }], msg: 'Saqueadores vindo para o ponto!' },
+      { at: 'clear', delay: 4, after: 40, grupos: [{ zona: 1, spawn: { crawler: 2, fighter: 2 } }], msg: 'Rastejadores e caças!' },
+      { at: 'clear', delay: 8, after: 45, grupos: [{ zona: 1, spawn: { crawler: 2, buggy: 2 } }, { lado: 1, spawn: { fighter: 2 } }], msg: 'Nova coluna no ponto!' },
+      { at: 'clear', delay: 6, after: 45, grupos: [{ zona: 1, spawn: { crawler: 3, buggy: 2, fighter: 2 } }], msg: 'Eles querem o ponto de volta!' },
+      { at: 'clear', delay: 6, after: 45, grupos: [{ zona: 1, spawn: { crawler: 2, buggy: 3 } }] }, { at: 'clear', delay: 6, after: 45, grupos: [{ zona: 1, spawn: { crawler: 2, fighter: 3 } }] }],
+    hints: [{ t: 2, txt: 'Sigam a coluna de luz até o ponto. O tempo só conta com alguém dentro do círculo; com dois, conta mais rápido.' }, { t: 24, txt: 'Amigo caído aparece marcado. Pare a menos de 16 m dele por 3 segundos (aeronave: voando baixo).' }] },
+  { id: 'c5', cat: 'coop', title: 'Primeira Matriz', vehicles: [], preset: 'Noite Ossari (retrô)', heat: .55, dirs: 3, airDirs: 3, bossTake: 2, waveMul: 1, coop: { baterias: 2, janela: 15 },
+    papeis: 'Cada um em uma bateria. Deixem as duas fracas e derrubem juntas.',
+    brief: 'Duas baterias no chão alimentam o escudo da nave-matriz. Se só uma cair, a outra a reconstrói em 15 segundos. Derrubem as duas quase ao mesmo tempo e depois a matriz.',
+    objectives: [{ type: 'baterias', label: 'Derrubem as duas baterias juntas' }, { type: 'kill', what: 'dropship', n: 1, label: 'Destruam a nave-matriz' }, { type: 'protect', min: .25, label: 'Base acima de 25%' }],
+    waves: [{ at: 5, spawn: { dropship: 1 }, sky: 'Invasão violeta', skySec: 14, msg: 'Nave-matriz com escudo! As baterias Alfa e Bravo precisam cair juntas.' },
+      { at: 40, grupos: [{ lado: 0, spawn: { fighter: 3, buggy: 2 } }], msg: 'Escolta Ossari!' }, { at: 95, grupos: [{ lado: 1, spawn: { fighter: 3, crawler: 2 } }] },
+      { at: 160, grupos: [{ lado: 2, spawn: { bomber: 1, fighter: 3 } }], msg: 'Bombardeiro a caminho da base!' }, { at: 230, grupos: [{ lado: 0, spawn: { fighter: 4, crawler: 2 } }] }],
+    hints: [{ t: 2, txt: 'As baterias Alfa e Bravo aparecem marcadas na tela. Combinem a hora do golpe final pela conversa.' }] }];
+const coopIdx = id => COOP.findIndex(m => m.id === id);
+const coopFree = id => { const i = coopIdx(id); return i < 0 || i <= (+store.get('ch_coop', 0) || 0); }; // liberada: terminar uma libera a próxima (para todos da sala)
+const ncPolar = (deg, d) => [Math.sin(deg * DEG) * d, Math.cos(deg * DEG) * d];
+function ncPost(x, z, r) { // coluna de luz e anel no chão (sem luz de verdade: o número de luzes não muda)
+  const g = new THREE.Group(), y = heightAt(x, z), ring = mesh(new THREE.TorusGeometry(r, .5, 6, 72), mxMat('hill'), 0, .6, 0); ring.rotation.x = Math.PI / 2;
+  g.add(ring, mesh(new THREE.CylinderGeometry(.7, .7, 120, 10, 1, true), M.beam, 0, 60, 0)); g.position.set(x, y, z); g.traverse(o => { o.castShadow = o.receiveShadow = false; o.userData.noShadow = true; }); world.add(g); return g;
+}
+function coopSetup(m) {
+  Object.assign(NC, { on: false, gates: [], zones: [], bats: [], dirs: [], aim: null, aimT: 0, msgT: {} }); const C = NET.on && m.coop; if (!C) return;
+  netReseed(31); NC.on = true; NC.dirs = (G.gates && G.gates.length ? G.gates : G.groundDirs).slice();
+  if (C.portoes) for (const o of objectives) if (o.type === 'portao') { const az = NC.dirs[o.i % NC.dirs.length], [x, z] = ncPolar(az, 122); NC.gates.push({ az, x, z, y: heightAt(x, z), hp: 100, o, g: ncPost(x, z, 9) }); o.prog = 100; }
+  if (C.zonas) { let az; for (let i = 0; i < C.zonas; i++) { const s = mxSite(300, 420, { r: 20, sep: 260, ...(az !== undefined ? { az: az + 1.6, spread: .5 } : {}) }); az = s.a; mxClear(s.x, s.z, 30); NC.zones.push({ x: s.x, z: s.z, y: s.y, r: 40, g: ncPost(s.x, s.z, 40) }); } }
+  if (C.baterias) { let az; for (let i = 0; i < 2; i++) { const s = mxSite(270, 370, { r: 12, sep: 300, ...(az !== undefined ? { az: az + Math.PI * .8, spread: .5 } : {}) }); az = s.a; mxClear(s.x, s.z, 20); NC.bats.push({ x: s.x, z: s.z, y: s.y, e: null, t: 0 }); } if (NET.host) for (const b of NC.bats) ncBattery(b); }
+}
+function ncBattery(b) { const e = mxDef('eturret', b.x, b.z); e.mxRange = 280; e.hp = e.maxHp = 420 * NET.hum; b.e = e; b.t = 0; return e; }
+const ncHumans = () => vehicles.filter((v, i) => NET.rost[i] && !NET.rost[i].ai && NET.rost[i].id && v.alive);
+// onda com grupos: cada grupo vem de um lado combinado (lado = corredor; giro = graus a mais; zona = perto do ponto em disputa)
+function coopWave(w) {
+  const g0 = G.groundDirs, a0 = G.airDirs, gt = G.gates;
+  for (const g of w.grupos) { const zo = g.zona && (NC.zones[objectives.filter(o => o.type === 'zona').findIndex(o => !o.done)] || NC.zones[0]);
+    const az = zo ? Math.atan2(zo.x, zo.z) / DEG : NC.dirs[(g.lado || 0) % NC.dirs.length] + (g.giro || 0), n0 = enemies.length;
+    try { G.groundDirs = G.airDirs = [az]; G.gates = [az]; spawnWave({ spawn: g.spawn, armored: g.armored }); } finally { G.groundDirs = g0; G.airDirs = a0; G.gates = gt; }
+    if (zo) for (const e of enemies.slice(n0)) if (!e.def.air) { for (let k = 0; k < 12; k++) { const [dx, dz] = ncPolar(az + rand(-55, 55), rand(190, 260)), x = zo.x + dx, z = zo.z + dz; if (heightAt(x, z) < region.water + 1.5) continue; e.pos.set(x, heightAt(x, z) + 1, z); break; } } }
+  if (w.msg) { radio(w.msg); sfx('alarm', 1); }
+  if (w.sky && S.missionLighting) skyTransition(w.sky, w.skySec || 8);
+}
+function ncSay(k, sec, txt, id) { // aviso com intervalo; id = só para um jogador
+  if (G.time - (NC.msgT[k + (id || '')] ?? -99) < sec) return; NC.msgT[k + (id || '')] = G.time; if (id && id !== Rede.R.eu) Rede.manda({ k: 'rd', txt }, false, id); else radio(txt);
+}
+function coopStep(dt) { // só no anfitrião, dentro do passo da missão
+  if (!NC.on || G.ended) return; const C = G.mission.coop, H = ncHumans();
+  for (const q of NC.gates) { let load = 0; for (const e of enemies) { if (!e.alive || e.dying || !e.hostile || e.def.air) continue; const d = Math.hypot(e.pos.x, e.pos.z); if (d < 195 && Math.abs(angDiff(Math.atan2(e.pos.x, e.pos.z), q.az * DEG)) < 40 * DEG) load += e.kind === 'crawler' ? .9 : .5; }
+    if (load) q.hp -= Math.min(3, load) * dt; else if (H.some(v => Math.hypot(v.pos.x - q.x, v.pos.z - q.z) < 70)) q.hp = Math.min(100, q.hp + 1.5 * dt);
+    q.o.prog = Math.max(0, Math.ceil(q.hp)); if (q.hp < 50) ncSay('g' + q.o.i, 25, q.o.label + ' está caindo: ' + q.o.prog + '%!');
+    if (q.hp <= 0) { G.ended = true; G.failT = 2.5; G.failReason = 'O ' + q.o.label + ' caiu.'; return; } }
+  if (NC.zones.length) { const o = objectives.find(x => x.type === 'zona' && !x.done), z = o && NC.zones[o.i];
+    if (z) { const n = H.filter(v => Math.hypot(v.pos.x - z.x, v.pos.z - z.z) < z.r && v.pos.y - heightAt(v.pos.x, v.pos.z) < 60).length; if (n) { z.t = (z.t || 0) + dt * (n > 1 ? 1.4 : 1); o.prog = Math.min(o.n, Math.floor(z.t)); }
+      if (z.t >= o.n) { o.done = true; radio('Objetivo concluído: ' + o.label); sfx('beep'); } } }
+  if (NC.bats.length) { const o = objectives.find(x => x.type === 'baterias');
+    if (o && !o.done) { const dn = NC.bats.filter(b => !b.e || !b.e.alive); for (const b of dn) if (!b.t) { b.t = G.time; radio('Bateria ' + (b === NC.bats[0] ? 'Alfa' : 'Bravo') + ' caiu!' + (dn.length < 2 ? ' Derrubem a outra em ' + C.janela + ' segundos.' : '')); }
+      if (dn.length === 2) { o.done = true; o.prog = 200; radio('Escudo desligado! Todos na nave-matriz!'); sfx('power', 1); }
+      else if (dn.length === 1) { const left = C.janela - (G.time - dn[0].t); o.prog = 100 + Math.max(0, Math.ceil(left)); if (left <= 0) { ncBattery(dn[0]); radio('A bateria foi reconstruída. Enfraqueçam as duas antes do golpe final.'); } }
+      else o.prog = 0; } }
+}
+function coopDmg(e, dmg) { // anfitrião: regras de dano da missão em equipe
+  const C = G.mission.coop, id = G.curSrc === 'net' ? G.curSrcV : G.curSrc ? '' : Rede.R.eu;
+  if (C.baterias && e.kind === 'dropship') { const o = objectives.find(x => x.type === 'baterias'); if (o && !o.done) { if (id) ncSay('esc', 12, 'O escudo da matriz segura tudo. Derrubem as duas baterias juntas.', id); return dmg * .02; } }
+  if (C.marca && e.kind !== 'drone' && ncHumans().length > 1) { let mk = false; for (const k in e.marks || {}) if (k !== id && e.marks[k] > G.time) mk = true;
+    if (mk) return dmg * 2.2; if (id) ncSay('marca', 14, 'Casco escuro: o tiro quase não fere. Peça para um amigo manter a mira neste alvo.', id); return dmg * .3; }
+  return dmg;
+}
+function coopMark(e, id) { if (!e || !e.alive || !NC.on || !G.mission.coop.marca) return; const was = e.marks && e.marks[id] > G.time; (e.marks ||= {})[id] = G.time + 8; if (NET.host) netEv('M', e.nid, id); if (!was && id !== Rede.R.eu) sfx('beep', .4); }
+function coopFrame(dt) { // em todos os PCs: marcar com a mira e mostrar os postos
+  if (!NC.on) return; NC.zones.forEach((z, i) => { const L = objectives.filter(o => o.type === 'zona'), cur = L.findIndex(o => !o.done); z.g.visible = i === cur; });
+  if (!G.mission.coop.marca || !player || !player.alive) return;
+  let best = null, ba = 2.2 * DEG; for (const e of enemies) { if (!e.alive || e.dying || !e.hostile || !e.nid || e.kind === 'drone' || e.kind === 'power') continue; _netV.copy(e.pos).sub(camera.position); const d = _netV.length(); if (d > 900) continue;
+    const a = Math.max(0, _netV.divideScalar(d).angleTo(G.camDir) - Math.atan(e.radius / d)); if (a < ba) { ba = a; best = e; } }
+  if (best !== NC.aim) { NC.aim = best; NC.aimT = 0; } if (!best) return; NC.aimT += dt; if (NC.aimT < 1) return; NC.aimT = -3; if (NET.host) coopMark(best, Rede.R.eu); else netEv('M', best.nid);
+}
+function coopMarks(show) { // rótulos na tela: portões, pontos, baterias, alvos marcados e amigos caídos
+  if (!NET.on) return; const AB = ['Alfa', 'Bravo'];
+  for (const q of NC.gates) show(_mk.set(q.x, q.y + 10, q.z), 6, q.o.label, q.o.prog / 100, false, false, q.o.prog < 35);
+  if (NC.zones.length) { const o = objectives.find(x => x.type === 'zona' && !x.done), z = o && NC.zones[o.i]; if (z) show(_mk.set(z.x, z.y + 10, z.z), 6, 'Segurem aqui', o.prog / o.n, false); }
+  if (NC.bats.length) { const o = objectives.find(x => x.type === 'baterias'); if (o && !o.done) NC.bats.forEach((b, i) => { const e = enemies.find(x => x.alive && x.kind === 'eturret' && Math.hypot(x.pos.x - b.x, x.pos.z - b.z) < 12); show(_mk.set(b.x, b.y + 12, b.z), 6, 'Bateria ' + AB[i] + (e ? '' : ' (caída)'), e ? Math.max(0, e.hp / e.maxHp) : 0, false, false, true); }); }
+  if (NC.on && G.mission.coop.marca) for (const e of enemies) if (e.alive && !e.dying && e.marks) { let who = ''; for (const k in e.marks) if (e.marks[k] > G.time) who = k === Rede.R.eu ? who || 'você marcou' : 'MARCADO: atire!'; if (who) show(_mk.copy(e.pos).setY(e.pos.y + e.radius + 3), 6, who, Math.max(0, e.hp / e.maxHp), false, false, true); }
+  if (NET.modo === 'coop') for (const v of vehicles) if (v !== player && v.nick && !v.alive && v.net !== 'fora') { const p = v.fell || [v.pos.x, v.pos.z]; show(_mk.set(p[0], heightAt(p[0], p[1]) + 4, p[1]), 6, v.nick + ' caiu: pare ao lado', 0, false, false, true); }
+}
+const netHelpD = (p, v) => Math.hypot(p[0] - v.pos.x, p[1] - v.pos.z) < 16 && v.pos.y - Math.max(heightAt(v.pos.x, v.pos.z), region.water) < 24; // perto e baixo o bastante para socorrer
+function netTip() { if (!NET.on || NET.modo !== 'coop' || !player || !player.alive) return ''; const v = vehicles.find(o => o !== player && o.nick && !o.alive && o.net !== 'fora' && netHelpD(o.fell || [o.pos.x, o.pos.z], player)); return v ? 'Socorrendo ' + v.nick + '… fique parado aqui' : ''; }
+
 // ---- telas: lista de salas e sala de espera
 const MODO_NOME = { coop: 'Campanha em conjunto', moba: 'MOBA · 2 equipes', moba4: 'MOBA · Alianças' };
 const el = (tag, cls, txt) => { const d = document.createElement(tag); if (cls) d.className = cls; if (txt !== undefined) d.textContent = txt; return d; };
-const misNome = id => { const m = MISSIONS.find(q => q.id === id); return m ? m.title : ''; };
+const misNome = id => { const m = COOP.find(q => q.id === id) || MISSIONS.find(q => q.id === id); return m ? m.title : ''; };
 let netBusy = false;
 function netMsg(t, bad) { $('salasMsg').textContent = t || ''; $('salasMsg').classList.toggle('bad', !!bad); }
 function netOpen() {
@@ -10851,13 +11134,13 @@ async function netJoin(cod) {
 }
 async function netCreate() {
   const n = netNick(); if (!n || netBusy) return; netBusy = true;
-  try { $('chat').textContent = ''; await Rede.criaSala({ nick: n, nome: $('salaNome').value, modo: 'coop', missao: 't3', max: 2, publica: $('salaPub').checked }); Rede.fechaLista(); showScreen('sSala'); netRoom(); } catch (e) { netMsg('Não deu para criar a sala: ' + e.message, true); } finally { netBusy = false; }
+  try { $('chat').textContent = ''; await Rede.criaSala({ nick: n, nome: $('salaNome').value, modo: 'coop', missao: (COOP[Math.min(COOP.length - 1, +store.get('ch_coop', 0) || 0)]).id, max: 2, publica: $('salaPub').checked }); Rede.fechaLista(); showScreen('sSala'); netRoom(); } catch (e) { netMsg('Não deu para criar a sala: ' + e.message, true); } finally { netBusy = false; }
 }
 function netRoom() {
   const s = Rede.R.sala; if (!s) return; const dono = Rede.R.dono, eu = s.jog.find(j => j.id === Rede.R.eu);
   $('salaTit').textContent = s.nome; $('salaCod').textContent = s.id; $('salaModoTxt').textContent = (MODO_NOME[s.modo] || '') + (s.modo === 'coop' ? ': ' + misNome(s.missao) : '') + ' · ' + netMapa(s.mapa).name + ' · ' + (s.clima || 'clima da missão');
   $('salaCfg').classList.toggle('hidden', !dono); $('salaModoTxt').classList.toggle('hidden', dono);
-  if (dono) { $('cfgModo').value = s.modo; $('cfgMis').value = s.missao; $('cfgMis').disabled = s.modo !== 'coop'; $('cfgMax').value = s.max; $('cfgMapa').value = s.mapa; $('cfgClima').value = s.clima; for (const c of $('cfgVeics').querySelectorAll('input')) { c.checked = s.veics.includes(c.value); c.disabled = c.checked && s.veics.length === 1; } }
+  if (dono) { $('cfgModo').value = s.modo; $('cfgMis').value = s.missao; $('cfgMis').disabled = s.modo !== 'coop'; for (const o of $('cfgMis').options) { const ok = coopFree(o.value); o.disabled = !ok; o.textContent = (ok ? '' : '🔒 ') + o.dataset.t; } $('cfgMax').value = s.max; $('cfgMapa').value = s.mapa; $('cfgClima').value = s.clima; for (const c of $('cfgVeics').querySelectorAll('input')) { c.checked = s.veics.includes(c.value); c.disabled = c.checked && s.veics.length === 1; } }
   const b = $('salaJog'); b.textContent = '';
   for (let i = 0; i < Math.min(4, s.max); i++) { const j = s.jog[i], r = el('div', 'vaga' + (j ? '' : ' livre') + (j && j === eu ? ' eu' : '')); if (!j) { r.textContent = 'Vaga livre'; b.appendChild(r); continue; }
     const v = VEH[j.veic]; r.append(el('b', '', Rede.limpo(j.nick, 18) + (j.dono ? ' ★' : '')), el('span', j.eq === 'B' ? 'eqB' : 'eqA', 'Equipe ' + (j.eq === 'B' ? 'B' : 'A')), el('span', '', v ? v.name : ''), el('span', j.dono || j.pronto ? 'ok' : 'esp', j.dono ? 'Dono' : j.pronto ? 'Pronto' : 'Escolhendo'), el('span', 'ms', j.dono ? '' : (+j.ping || 0) + ' ms'));
@@ -10866,10 +11149,10 @@ function netRoom() {
   if (eu) { $('meuVeic').value = eu.veic; $('meuEq').value = eu.eq; } $('meuEq').disabled = dono || s.modo !== 'moba';
   const falta = s.jog.filter(j => !j.dono && !j.pronto).length, so = s.jog.length < 2, g = $('btnSalaGo');
   g.textContent = dono ? so ? 'Esperando alguém entrar' : falta ? 'Esperando ' + falta + (falta > 1 ? ' jogadores ficarem prontos' : ' jogador ficar pronto') : 'Começar a partida' : eu && eu.pronto ? 'Pronto! (clique para voltar atrás)' : 'Estou pronto'; g.disabled = dono ? so || !!falta : false;
-  $('salaDica').textContent = s.modo === 'moba' ? 'O dono joga na equipe A. Os outros escolhem A (juntos) ou B (contra).' : s.modo === 'moba4' ? 'Todos na equipe A, contra três equipes do computador. Só o dono negocia alianças (tecla J).' : 'Todos contra os Ossari. Quanto mais jogadores, maiores as ondas.';
+  $('salaDica').textContent = s.modo === 'moba' ? 'O dono joga na equipe A. Os outros escolhem A (juntos) ou B (contra).' : s.modo === 'moba4' ? 'Todos na equipe A, contra três equipes do computador. Só o dono negocia alianças (tecla J).' : (m => m ? m.brief + ' ' + m.papeis : 'Todos contra os Ossari. Quanto mais jogadores, maiores as ondas.')(COOP.find(q => q.id === s.missao));
 }
 { const op = (s, v, t) => { const o = el('option', '', t); o.value = v; $(s).appendChild(o); };
-  for (const k of Rede.VEIC_REDE) op('meuVeic', k, VEH[k].name); for (const id of NET_COOP) op('cfgMis', id, 'Missão ' + id.slice(1) + ': ' + misNome(id)); for (const k in MODO_NOME) op('cfgModo', k, MODO_NOME[k]);
+  for (const k of Rede.VEIC_REDE) op('meuVeic', k, VEH[k].name); for (const id of NET_COOP) op('cfgMis', id, (id[0] === 'c' ? 'Em equipe ' : 'Campanha solo ') + id.slice(1) + ': ' + misNome(id)); for (const o of $('cfgMis').options) o.dataset.t = o.textContent; for (const k in MODO_NOME) op('cfgModo', k, MODO_NOME[k]);
   for (const m of NET_MAPAS) op('cfgMapa', m.id, m.name); op('cfgClima', '', 'O da missão'); for (const k of NET_CLIMAS) op('cfgClima', k, k);
   for (const k of Rede.VEIC_REDE) { const l = el('label'), c = el('input'); c.type = 'checkbox'; c.value = k; l.append(c, ' ' + VEH[k].name); c.onchange = () => { const v = [...$('cfgVeics').querySelectorAll('input:checked')].map(x => x.value); if (v.length) Rede.mudaSala({ veics: v }); else netRoom(); }; $('cfgVeics').appendChild(l); }
   $('cfgMapa').onchange = e => Rede.mudaSala({ mapa: e.target.value }); $('cfgClima').onchange = e => Rede.mudaSala({ clima: e.target.value });
@@ -10899,4 +11182,4 @@ frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateWear(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); if (INF.units.length && G.state === 'play') updateInfantry(dt); } }
 upgradeTextures();
 if (/[?&]bot=1/.test(location.search)) G.bot = true;
-window.__CH = { NET, Rede, netBegin, netRespawn, netVehRow, damagePlayer, damageEnemy, spawnProjectile, projectiles, ENEMY, NET_MAPAS, TECHS, techBuy, techToggle, armorPlates, TEAM, DIP, hostile, teamIntegrity, MOBA_ALI, XBASES, dipAct, dipToggle, dipSync, updateDiplomacy, get OBJ() { return objectives; }, LW, LANE, groundLaunch, aimBuilding, SLIDE, crashHit, propMove, envQuery, barrierBlock, lightShown, darkenPiece, COLOR_HALOS, COLOR_LIGHTS, LIGHTS, wreckVehicle, SHIP_FL, get MX() { return MX; }, JAM, mxStep, switchByKey, cargoDeliver, mxHurtTruck, spawnWave, tierSpread, mxJamHide, endMission, mxTaskTarget, mxDefsDown, mxMamDeliver, tierCalc, tierFinish, tierPar, get prog() { return prog; }, LANE, LANE_GL, LIGHTS, LW, LW_UNIT, LW_TOWER, lanePlan, MOBA_TEST, BASE_B, baseBIntegrity, BASE_LOD, spawnProjectile, SHOT_STARS, SMALL_STARS, SOM, CARGO, CARRY, BEAM, addCargo, cargoZone, TR, buildings, PADS, heightAt, get mouse() { return mouse; }, keys, STYLE, styleText, EXT, MODEL_SLOTS, applyExternalModel, impact, impactDir, VEH_LIGHTS, FIRE, beamMotes, TRIAL, objectives: () => objectives, RESC, civStep, rescueStep, LMARKS, RAMPS, groundAt, landJump, TREE_LOD, updateTreeLOD, M, rotorDamage, rotorLost, aircraftContact, INF, JOBS, startJob, updateRepairs, updateInfantry, spawnInfantry, PART_JOB, drawRadar, sheets, WEAR, wearStamp, lightning, FIRE, JOBS, buyTech, fire, projectiles2: () => projectiles, ECMD, EMEM, DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; }, hurtVehicle, switchTo, bladeState };
+window.__CH = { MOB, mobMem, mobThink, mobPick, mobScore, mobHit, mobHeavy, NC, COOP, coopMark, NET, Rede, netBegin, netRespawn, netVehRow, damagePlayer, damageEnemy, spawnProjectile, projectiles, ENEMY, NET_MAPAS, buildWorld, TECHS, techBuy, techToggle, armorPlates, TEAM, DIP, hostile, teamIntegrity, MOBA_ALI, XBASES, dipAct, dipToggle, dipSync, updateDiplomacy, get OBJ() { return objectives; }, LW, LANE, groundLaunch, aimBuilding, SLIDE, crashHit, propMove, envQuery, barrierBlock, lightShown, darkenPiece, COLOR_HALOS, COLOR_LIGHTS, LIGHTS, wreckVehicle, SHIP_FL, get MX() { return MX; }, JAM, mxStep, switchByKey, cargoDeliver, mxHurtTruck, spawnWave, tierSpread, mxJamHide, endMission, mxTaskTarget, mxDefsDown, mxMamDeliver, tierCalc, tierFinish, tierPar, get prog() { return prog; }, LANE, LANE_GL, LIGHTS, LW, LW_UNIT, LW_TOWER, lanePlan, MOBA_TEST, BASE_B, baseBIntegrity, BASE_LOD, spawnProjectile, SHOT_STARS, SMALL_STARS, SOM, CARGO, CARRY, BEAM, addCargo, cargoZone, TR, buildings, PADS, heightAt, get mouse() { return mouse; }, keys, STYLE, styleText, EXT, MODEL_SLOTS, applyExternalModel, impact, impactDir, VEH_LIGHTS, FIRE, beamMotes, TRIAL, objectives: () => objectives, RESC, civStep, rescueStep, LMARKS, RAMPS, groundAt, landJump, TREE_LOD, updateTreeLOD, M, rotorDamage, rotorLost, aircraftContact, INF, JOBS, startJob, updateRepairs, updateInfantry, spawnInfantry, PART_JOB, drawRadar, sheets, WEAR, wearStamp, lightning, FIRE, JOBS, buyTech, fire, projectiles2: () => projectiles, ECMD, EMEM, DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; }, hurtVehicle, switchTo, bladeState };
