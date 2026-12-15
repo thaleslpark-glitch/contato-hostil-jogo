@@ -11126,24 +11126,24 @@ function netNick() { const c = Rede.R.conta; if (!c) { netMsg('Entre com seu nic
 // conta: sem ela só aparece quem está online; com ela aparecem as salas
 function netConta() {
   const c = Rede.R.conta; $('contaForm').classList.toggle('hidden', !!c); $('contaOn').classList.toggle('hidden', !c); $('salasResto').classList.toggle('hidden', !c);
-  if (c) { const b = $('contaNome'); b.textContent = c.nick; b.appendChild(el('span', 'cod', '#' + c.tag)); } else { if (!$('nick').value) $('nick').value = store.get('ch_nick', ''); netContaModo(); if (!$('sSalas').classList.contains('hidden') && !$('sSalas').contains(document.activeElement)) $($('nick').value ? 'senha' : 'nick').focus(); }
+  if (c) { const b = $('contaNome'); b.textContent = c.nick; } else { if (!$('nick').value) $('nick').value = store.get('ch_nick', ''); netContaModo(); if (!$('sSalas').classList.contains('hidden') && !$('sSalas').contains(document.activeElement)) $($('nick').value ? 'senha' : 'nick').focus(); }
   netOnline();
 }
 function netContaModo() { const tem = Rede.contaExiste($('nick').value); $('btnEsqueci').classList.toggle('hidden', !tem); $('btnConta').textContent = tem ? 'Entrar' : 'Criar conta e entrar'; $('senha').autocomplete = tem ? 'current-password' : 'new-password'; delete $('btnEsqueci').dataset.sim; }
 async function netLogin(e) {
   e.preventDefault(); if (netLogin.on) return; const n = Rede.limpo($('nick').value, 16), s = $('senha').value, velha = Rede.contaExiste(n);
   netLogin.on = true; $('btnConta').disabled = true; netMsg('Entrando…');
-  try { await (velha ? Rede.contaEntra(n, s) : Rede.contaCria(n, s)); store.set('ch_nick', n); $('senha').value = ''; netMsg($('codigo').value ? 'Conta pronta. Agora clique em Entrar pelo código.' : velha ? '' : 'Conta criada. No próximo acesso você entra direto.'); } catch (x) { netMsg(x.message || 'Não deu para entrar na conta.', true); } finally { netLogin.on = false; $('btnConta').disabled = false; netConta(); }
+  try { await (velha ? Rede.contaEntra(n, s) : Rede.contaCria(n, s)); store.set('ch_nick', n); $('senha').value = ''; netMsg(velha ? '' : 'Conta criada. No próximo acesso você entra direto.'); } catch (x) { netMsg(x.message || 'Não deu para entrar na conta.', true); } finally { netLogin.on = false; $('btnConta').disabled = false; netConta(); }
 }
 function netOnline() {
   const b = $('onlineList'), L = Rede.listaOnline(); b.textContent = ''; $('onlineTit').textContent = 'Jogadores online' + (L.length ? ' (' + L.length + ')' : '');
   if (!L.length) b.appendChild(el('p', 'vazio', Rede.R.servidores ? 'Ninguém online agora.' : 'Ligando à lista de jogadores…'));
-  for (const o of L) { const r = el('div', 'vaga' + (o.eu ? ' eu' : '')), n = el('b', '', o.nick + (o.eu ? ' (você)' : '')); n.appendChild(el('span', 'cod', '#' + o.tag)); r.append(n); if (o.repetido) r.append(el('span', 'rep', 'Nick repetido: outra pessoa')); r.append(el('span', o.st === 'lista' ? 'ok' : 'esp', o.st === 'jogo' ? 'Jogando' : o.st === 'sala' ? 'Numa sala' : 'Disponível')); b.appendChild(r); }
+  for (const o of L) { const r = el('div', 'vaga' + (o.eu ? ' eu' : '')), n = el('b', '', o.nick + (o.eu ? ' (você)' : '')); r.append(n); if (o.repetido) n.appendChild(el('span', 'cod', '#' + o.tag)), r.append(el('span', 'rep', 'Nick repetido: outra pessoa')); r.append(el('span', o.st === 'lista' ? 'ok' : 'esp', o.st === 'jogo' ? 'Jogando' : o.st === 'sala' ? 'Numa sala' : 'Disponível')); b.appendChild(r); }
 }
 function netList() {
   const b = $('salasList'); b.textContent = ''; const L = [...Rede.R.salas.values()].sort((a, c) => a.jogando - c.jogando || a.nome.localeCompare(c.nome));
-  if (!L.length) b.appendChild(el('p', 'vazio', Rede.R.servidores ? 'Nenhuma sala aberta agora. Crie a sua ou entre por código.' : 'Ligando à lista de salas…'));
-  for (const s of L) { const r = el('button', 'btn mis'), a = el('span', '', s.nome), full = s.n >= s.max; a.appendChild(el('small', '', MODO_NOME[s.modo] + (s.modo === 'coop' ? ': ' + misNome(s.missao) : '') + ' · ' + netMapa(s.mapa).name + ' · de ' + s.dono)); r.append(a, el('span', 'st', s.jogando ? 'Em partida' : s.n + '/' + s.max + (full ? ' · cheia' : ''))); r.disabled = full || s.jogando || netBusy; r.onclick = () => netJoin(s.id); b.appendChild(r); }
+  if (!L.length) b.appendChild(el('p', 'vazio', Rede.R.servidores ? 'Nenhuma sala aberta agora. Crie a sua e espere seu amigo entrar.' : 'Ligando à lista de salas…'));
+  for (const s of L) { const r = el('button', 'btn mis'), a = el('span', '', s.nome), full = s.n >= s.max; a.appendChild(el('small', '', MODO_NOME[s.modo] + (s.modo === 'coop' ? ': ' + misNome(s.missao) : '') + ' · ' + netMapa(s.mapa).name + ' · de ' + s.dono)); r.append(a, el('span', 'st', s.jogando ? 'Em partida' : (full ? 'Cheia · ' : 'Entrar · ') + s.n + '/' + s.max)); r.disabled = full || s.jogando || netBusy; r.onclick = () => netJoin(s.id); b.appendChild(r); }
 }
 async function netJoin(cod) {
   const n = netNick(); if (!n || netBusy) return; netBusy = true; netList();
@@ -11151,16 +11151,16 @@ async function netJoin(cod) {
 }
 async function netCreate() {
   const n = netNick(); if (!n || netBusy) return; netBusy = true;
-  try { $('chat').textContent = ''; await Rede.criaSala({ nick: n, nome: $('salaNome').value, modo: 'coop', missao: (COOP[Math.min(COOP.length - 1, +store.get('ch_coop', 0) || 0)]).id, max: 2, publica: $('salaPub').checked }); Rede.fechaLista(); showScreen('sSala'); netRoom(); } catch (e) { netMsg('Não deu para criar a sala: ' + e.message, true); } finally { netBusy = false; }
+  try { $('chat').textContent = ''; await Rede.criaSala({ nick: n, nome: $('salaNome').value, modo: 'coop', missao: (COOP[Math.min(COOP.length - 1, +store.get('ch_coop', 0) || 0)]).id, max: 2, publica: true }); Rede.fechaLista(); showScreen('sSala'); netRoom(); } catch (e) { netMsg('Não deu para criar a sala: ' + e.message, true); } finally { netBusy = false; }
 }
 function netRoom() {
   const s = Rede.R.sala; if (!s) return; const dono = Rede.R.dono, eu = s.jog.find(j => j.id === Rede.R.eu);
-  $('salaTit').textContent = s.nome; $('salaCod').textContent = s.id; $('salaModoTxt').textContent = (MODO_NOME[s.modo] || '') + (s.modo === 'coop' ? ': ' + misNome(s.missao) : '') + ' · ' + netMapa(s.mapa).name + ' · ' + (s.clima || 'clima da missão');
+  $('salaTit').textContent = s.nome; $('salaAviso').classList.toggle('hidden', !dono || s.jog.length > 1); $('salaModoTxt').textContent = (MODO_NOME[s.modo] || '') + (s.modo === 'coop' ? ': ' + misNome(s.missao) : '') + ' · ' + netMapa(s.mapa).name + ' · ' + (s.clima || 'clima da missão');
   $('salaCfg').classList.toggle('hidden', !dono); $('salaModoTxt').classList.toggle('hidden', dono);
   if (dono) { $('cfgModo').value = s.modo; $('cfgMis').value = s.missao; $('cfgMis').disabled = s.modo !== 'coop'; for (const o of $('cfgMis').options) { const ok = coopFree(o.value); o.disabled = !ok; o.textContent = (ok ? '' : '🔒 ') + o.dataset.t; } $('cfgMax').value = s.max; $('cfgMapa').value = s.mapa; $('cfgClima').value = s.clima; for (const c of $('cfgVeics').querySelectorAll('input')) { c.checked = s.veics.includes(c.value); c.disabled = c.checked && s.veics.length === 1; } }
   const b = $('salaJog'); b.textContent = '';
   for (let i = 0; i < Math.min(4, s.max); i++) { const j = s.jog[i], r = el('div', 'vaga' + (j ? '' : ' livre') + (j && j === eu ? ' eu' : '')); if (!j) { r.textContent = 'Vaga livre'; b.appendChild(r); continue; }
-    const v = VEH[j.veic]; const nm = el('b', '', Rede.limpo(j.nick, 18) + (j.dono ? ' ★' : '')); if (j.tag) nm.appendChild(el('span', 'cod', '#' + Rede.limpo(j.tag, 6))); r.append(nm, el('span', j.eq === 'B' ? 'eqB' : 'eqA', 'Equipe ' + (j.eq === 'B' ? 'B' : 'A')), el('span', '', v ? v.name : ''), el('span', j.dono || j.pronto ? 'ok' : 'esp', j.dono ? 'Dono' : j.pronto ? 'Pronto' : 'Escolhendo'), el('span', 'ms', j.dono ? '' : (+j.ping || 0) + ' ms'));
+    const v = VEH[j.veic]; const nm = el('b', '', Rede.limpo(j.nick, 18) + (j.dono ? ' ★' : '')); r.append(nm, el('span', j.eq === 'B' ? 'eqB' : 'eqA', 'Equipe ' + (j.eq === 'B' ? 'B' : 'A')), el('span', '', v ? v.name : ''), el('span', j.dono || j.pronto ? 'ok' : 'esp', j.dono ? 'Dono' : j.pronto ? 'Pronto' : 'Escolhendo'), el('span', 'ms', j.dono ? '' : (+j.ping || 0) + ' ms'));
     if (dono && !j.dono) { const x = el('button', '', 'Retirar'); x.onclick = () => Rede.expulsa(j.id); r.appendChild(x); } b.appendChild(r); }
   for (const o of $('meuVeic').options) o.hidden = o.disabled = !(Array.isArray(s.veics) && s.veics.includes(o.value));
   if (eu) { $('meuVeic').value = eu.veic; $('meuEq').value = eu.eq; } $('meuEq').disabled = dono || s.modo !== 'moba';
@@ -11173,7 +11173,7 @@ function netRoom() {
   for (const m of NET_MAPAS) op('cfgMapa', m.id, m.name); op('cfgClima', '', 'O da missão'); for (const k of NET_CLIMAS) op('cfgClima', k, k);
   for (const k of Rede.VEIC_REDE) { const l = el('label'), c = el('input'); c.type = 'checkbox'; c.value = k; l.append(c, ' ' + VEH[k].name); c.onchange = () => { const v = [...$('cfgVeics').querySelectorAll('input:checked')].map(x => x.value); if (v.length) Rede.mudaSala({ veics: v }); else netRoom(); }; $('cfgVeics').appendChild(l); }
   $('cfgMapa').onchange = e => Rede.mudaSala({ mapa: e.target.value }); $('cfgClima').onchange = e => Rede.mudaSala({ clima: e.target.value });
-  $('btnSalas').onclick = () => { audioInit(); netOpen(); }; $('btnCria').onclick = netCreate; $('btnCod').onclick = () => netJoin($('codigo').value); $('codigo').onkeydown = e => { if (e.key === 'Enter') netJoin($('codigo').value); };
+  $('btnSalas').onclick = () => { audioInit(); netOpen(); }; $('btnCria').onclick = netCreate;
   $('contaForm').onsubmit = netLogin; $('nick').oninput = netContaModo; $('btnContaSai').onclick = () => { Rede.contaSai(); netMsg(''); netConta(); };
   $('btnEsqueci').onclick = () => { const b = $('btnEsqueci'); if (!b.dataset.sim) { b.dataset.sim = 1; netMsg('Clique de novo em "Esqueci a senha" para apagar a conta "' + Rede.limpo($('nick').value, 16) + '" deste PC. Não dá para desfazer.', true); return; } Rede.contaApaga($('nick').value); $('senha').value = ''; netMsg('Conta apagada. Crie de novo com uma senha nova.'); netConta(); };
   $('btnSalasVolta').onclick = () => { Rede.desliga(); showScreen('sMenu'); };
@@ -11183,14 +11183,13 @@ function netRoom() {
   $('cfgModo').onchange = e => Rede.mudaSala({ modo: e.target.value }); $('cfgMis').onchange = e => Rede.mudaSala({ missao: e.target.value });
   $('cfgMax').onchange = e => { const n = +e.target.value; if (Rede.R.sala.jog.length > n) { e.target.value = Rede.R.sala.max; return; } Rede.mudaSala({ max: n }); };
   $('chatTxt').onkeydown = e => { if (e.key === 'Enter') { Rede.fala(e.target.value); e.target.value = ''; } };
-  $('btnCopia').onclick = async () => { const u = location.origin + location.pathname + '?sala=' + $('salaCod').textContent; try { await navigator.clipboard.writeText(u); $('btnCopia').textContent = 'Link copiado'; } catch (e) { $('btnCopia').textContent = u; } setTimeout(() => { $('btnCopia').textContent = 'Copiar link para o amigo'; }, 4000); };
   Rede.R.aoOnline = () => { if (!$('sSalas').classList.contains('hidden')) netOnline(); };
   Rede.R.aoLista = netList; Rede.R.aoServidor = () => { netOnline(); if (!$('sSalas').classList.contains('hidden') && !netBusy) { if ($('salasMsg').textContent === 'Procurando salas…') netMsg(''); netList(); } };
   Rede.R.aoSala = netRoom;
   Rede.R.aoConversa = (de, txt) => { const c = $('chat'), p = el('p', de ? '' : 'sis'); if (de) p.appendChild(el('b', '', de + ': ')); p.appendChild(document.createTextNode(txt)); c.appendChild(p); while (c.children.length > 60) c.removeChild(c.firstChild); c.scrollTop = c.scrollHeight; };
   Rede.R.aoFim = txt => { if (NET.on) { netStop(); toMenu(); } netOpen(); netMsg(txt, true); };
   Rede.R.aoSair = (id, nick) => { if (NET.on) { Rede.manda({ k: 'sai', id, nick }); netLeft(id, nick); } };
-  const cod = new URLSearchParams(location.search).get('sala'); if (cod) setTimeout(() => { netOpen(); $('codigo').value = cod.slice(0, 5).toUpperCase(); Rede.contaRetoma().then(c => netMsg(c ? 'Convite recebido: clique em Entrar pelo código.' : 'Convite recebido: entre com seu nick e senha e depois clique em Entrar pelo código.')); }, 0);
+  if (new URLSearchParams(location.search).get('sala')) setTimeout(netOpen, 0); // link de convite antigo: abre direto no Multijogador
 }
 
 // ============================================================ início
