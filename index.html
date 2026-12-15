@@ -39,6 +39,7 @@ h3{font-size:18px;margin:22px 0 8px;color:var(--gold);font-weight:600}
 #salaCfg{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 10px}#salaCfg.hidden,#salaModoTxt.hidden{display:none}
 #cfgVeics{grid-column:1/-1;border:1px solid var(--line);margin:6px 0;padding:6px 10px;display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px}
 .vaga{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:9px 12px;margin:5px 0;background:var(--glass);border:1px solid var(--line);font-size:15px}.vaga b{flex:1 1 130px;color:#e8fff2}.vaga.livre{opacity:.5;border-style:dashed}.vaga.eu{border-color:var(--hud)}.vaga .eqA{color:#5fe8ff}.vaga .eqB{color:#ff8a7a}.vaga .ok{color:var(--hud)}.vaga .esp{color:var(--gold)}.vaga .ms{min-width:52px;text-align:right;opacity:.75}.vaga button{padding:4px 10px;background:#2a1210;border:1px solid var(--warn);color:#ffd6cf;font:inherit;font-size:13px;cursor:pointer}
+.vaga .cod{opacity:.6;font-weight:400;font-size:13px;margin-left:6px}.vaga .rep{color:var(--warn)}#contaForm.hidden,#contaOn.hidden,#salasResto.hidden,#btnEsqueci.hidden{display:none}#contaForm .foot{margin-top:8px}#onlineList{max-height:190px;overflow:auto}
 #chat{height:110px;overflow:auto;background:#06120f;border:1px solid var(--line);padding:6px 10px;font-size:14px}#chat p{margin:2px 0;overflow-wrap:anywhere}#chat .sis{opacity:.65}
 .foot{margin-top:28px;font-size:13px;opacity:.65}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row .btn{flex:1 1 140px;width:auto}
@@ -163,8 +164,17 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 
 <section id="sSalas" class="screen hidden"><div class="col wide">
   <h2>Multijogador</h2>
-  <label class="campo">Seu nick <input id="nick" maxlength="16" autocomplete="off" placeholder="Como os outros vão ver você"></label>
+  <form id="contaForm">
+    <label class="campo">Nick (nome da conta) <input id="nick" name="username" maxlength="16" autocomplete="username" placeholder="Como os outros vão ver você"></label>
+    <label class="campo">Senha <input id="senha" name="password" type="password" maxlength="64" autocomplete="current-password" placeholder="Pelo menos 6 caracteres"></label>
+    <button class="btn go" id="btnConta" type="submit">Criar conta e entrar</button>
+    <button class="btn hidden" id="btnEsqueci" type="button">Esqueci a senha<small>Apaga esta conta deste PC para criar de novo</small></button>
+    <p class="foot">A conta fica salva neste navegador e entra sozinha no próximo acesso. A senha não é enviada pela internet. Em outro PC ou navegador, crie a conta de novo.</p>
+  </form>
+  <div id="contaOn" class="vaga eu hidden"><b id="contaNome"></b><span class="ok">Conectado</span><button id="btnContaSai" type="button">Trocar de conta</button></div>
   <p id="salasMsg" role="status"></p>
+  <h3 id="onlineTit">Jogadores online</h3><div id="onlineList"></div>
+  <div id="salasResto">
   <h3>Salas abertas</h3><div id="salasList"></div>
   <h3>Criar sala</h3>
   <label class="campo">Nome da sala <input id="salaNome" maxlength="28" autocomplete="off" placeholder="Opcional"></label>
@@ -172,8 +182,9 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn go" id="btnCria">Criar sala</button>
   <h3>Entrar pelo código</h3>
   <div class="row"><input id="codigo" maxlength="5" autocomplete="off" aria-label="Código da sala" placeholder="Ex.: KX7QB"><button class="btn" id="btnCod">Entrar pelo código</button></div>
+  </div>
   <button class="btn" id="btnSalasVolta">Voltar</button>
-  <p class="foot">A conexão é direta entre os PCs: o endereço de internet de cada um fica visível para quem está na mesma sala. A lista de salas usa servidores públicos gratuitos; o nick do dono e o nome da sala aparecem nela.</p>
+  <p class="foot">A conexão é direta entre os PCs: o endereço de internet de cada um fica visível para quem está na mesma sala. A lista de salas usa servidores públicos gratuitos; o seu nick, se você está online e o nome da sala aparecem nela para qualquer jogador.</p>
 </div></section>
 
 <section id="sSala" class="screen hidden"><div class="col wide">
@@ -277,6 +288,6 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" id="btnHelpBack">Voltar</button>
 </div></section>
 
-<script type="module" src="./main.js?v=20261215d"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
+<script type="module" src="./main.js?v=20261215e"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
 </body>
 </html>

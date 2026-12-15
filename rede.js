@@ -1,4 +1,4 @@
-// Contato Hostil · rede: salas e conexão direta entre os jogadores (WebRTC), sem conta e sem biblioteca externa.
+// Contato Hostil · rede: salas e conexão direta entre os jogadores (WebRTC), sem biblioteca externa.
 //
 // Como os jogadores se acham: servidores públicos e gratuitos de mensagens (MQTT) carregam só a lista de salas e o
 // "aperto de mão". Esse aperto de mão (que contém o endereço de rede de cada um) vai criptografado de ponta a ponta
@@ -30,7 +30,7 @@ function mqtt(url, aoLigar, aoMsg) {
     else if (tipo === 3) { const l = c[0] << 8 | c[1]; aoMsg(dec.decode(c.subarray(2, 2 + l)), dec.decode(c.subarray(2 + l))); } } };
   const liga = () => { if (!vivo) return; pronto = false; buf = new Uint8Array(0);
     try { ws = new WebSocket(url, 'mqtt'); } catch (e) { return; } ws.binaryType = 'arraybuffer';
-    ws.onopen = () => manda(0x10, [...str('MQTT'), 4, 2, 0, 40, ...str('ch' + idNovo(14))]);
+    ws.onopen = () => manda(0x10, [...str('MQTT'), 4, 2, 0, 150, ...str('ch' + idNovo(14))]);
     ws.onmessage = e => { const n = new Uint8Array(e.data), o = new Uint8Array(buf.length + n.length); o.set(buf); o.set(n, buf.length); buf = o; le(); };
     ws.onclose = () => { pronto = false; if (vivo) { setTimeout(liga, espera); espera = Math.min(30000, espera * 2); } };
     ws.onerror = () => { }; };
@@ -79,23 +79,79 @@ const candidatos = pc => new Promise(r => { if (pc.iceGatheringState === 'comple
 
 export const VEIC_REDE = ['tank', 'corisco', 'bigfoot', 'hover', 'heli', 'jet', 'drone'];
 // ---------- salas
-// R.on*: avisos para a tela e para o jogo. R.sala = { id, nome, modo, missao, max, jog: [{ id, nick, eq, veic, pronto, ping, dono }] }
-export const R = { sala: null, dono: false, eu: null, salas: new Map(), servidores: 0, jogando: false,
+// R.on*: avisos para a tela e para o jogo. R.conta = { nick, tag } da conta aberta; R.online: chave pública -> { nick, tag, st, ... }
+// R.sala = { id, nome, modo, missao, max, jog: [{ id, nick, tag, eq, veic, pronto, ping, dono }] }
+export const R = { sala: null, dono: false, eu: null, salas: new Map(), servidores: 0, jogando: false, online: new Map(), get conta() { return C && { nick: C.nick, tag: C.tag }; }, aoOnline() { },
   aoLista() { }, aoSala() { }, aoConversa() { }, aoFim() { }, aoJogo() { }, aoSair() { }, aoServidor() { } };
 let Qd = null, par = null, relogio = 0, host = null, tentativa = 0; const conv = new Map(); // conv: id do convidado -> { L, k, resp }
+// ---------- conta: nick + senha, guardada só neste navegador
+// O site é só página (não há servidor nosso para guardar contas). A conta é um par de chaves criado aqui: a senha cifra a chave
+// secreta (PBKDF2 + AES-GCM) e NUNCA sai do PC, nem embaralhada. Nos avisos vão o nick e a chave pública, com assinatura, então
+// outro jogador que use o mesmo nick aparece com outro código (#ABC123) e é marcado como repetido.
+// ch_contas: { nick minúsculo: { nick, pub, sal, v, c } } · ch_conta: conta que fica aberta para o próximo acesso · ch_conhecidos: { nick: pub }
+const ASSINA = { name: 'ECDSA', namedCurve: 'P-256' }, COMO = { name: 'ECDSA', hash: 'SHA-256' };
+const le = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v && typeof v === 'object' ? v : d; } catch (e) { return d; } };
+const grava = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { throw new Error('O navegador não deixou salvar a conta. Saia da janela anônima ou libere os dados do site.'); } };
+const chNick = n => limpo(n, 16).toLowerCase(), tem = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+let C = null; // conta aberta: { nick, pub, tag, sk }
+const marca = async pub => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', h = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(pub))); return [...h.slice(0, 6)].map(x => A[x % 32]).join(''); };
+const assinaTxt = async t => b64(await crypto.subtle.sign(COMO, C.sk, enc.encode(t)));
+async function confere(pub, t, sig) { try { return await crypto.subtle.verify(COMO, await crypto.subtle.importKey('raw', deb64(pub), ASSINA, false, ['verify']), deb64(sig), enc.encode(t)); } catch (e) { return false; } }
+async function daSenha(senha, sal) { return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: sal, iterations: 310000 }, await crypto.subtle.importKey('raw', enc.encode(senha), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); }
+async function usaConta(nick, pub, jwk) { const sk = await crypto.subtle.importKey('jwk', jwk, ASSINA, false, ['sign']); C = { nick, pub, tag: await marca(pub), sk }; presenca(); return R.conta; }
+export const contaExiste = nick => tem(le('ch_contas', {}), chNick(nick));
+export async function contaCria(nick, senha) {
+  nick = limpo(nick, 16); const k = chNick(nick), T = le('ch_contas', {}), con = le('ch_conhecidos', {}); if (nick.length < 2) throw new Error('Escolha um nick com pelo menos 2 letras.');
+  if (String(senha).length < 6) throw new Error('A senha precisa de pelo menos 6 caracteres.'); if (tem(T, k)) throw new Error('Já existe uma conta com esse nick neste PC.');
+  if (tem(con, k) || [...R.online.values()].some(o => chNick(o.nick) === k)) throw new Error('Esse nick já é de outro jogador. Escolha outro.');
+  const p = await crypto.subtle.generateKey(ASSINA, true, ['sign', 'verify']), jwk = await crypto.subtle.exportKey('jwk', p.privateKey), pub = b64(await crypto.subtle.exportKey('raw', p.publicKey)), sal = crypto.getRandomValues(new Uint8Array(16));
+  T[k] = { nick, pub, sal: b64(sal), ...await fecha(await daSenha(senha, sal), jwk) }; grava('ch_contas', T); grava('ch_conta', { nick, pub, jwk }); return usaConta(nick, pub, jwk);
+}
+export async function contaEntra(nick, senha) {
+  const T = le('ch_contas', {}), k = chNick(nick); if (!tem(T, k)) throw new Error('Não há conta com esse nick neste PC.'); const t = T[k]; let jwk;
+  try { jwk = await abre(await daSenha(senha, deb64(t.sal)), t); } catch (e) { throw new Error('Senha errada.'); }
+  grava('ch_conta', { nick: t.nick, pub: t.pub, jwk }); return usaConta(t.nick, t.pub, jwk);
+}
+export async function contaRetoma() { if (C) return R.conta; const s = le('ch_conta', null); if (!s || !s.jwk || typeof s.nick !== 'string') return null; try { return await usaConta(s.nick, s.pub, s.jwk); } catch (e) { return null; } }
+export function contaSai() { avisaSaida(); C = null; try { localStorage.removeItem('ch_conta'); } catch (e) { } }
+export function contaApaga(nick) { const T = le('ch_contas', {}); delete T[chNick(nick)]; grava('ch_contas', T); }
+// ---------- quem está online: cada jogador com conta avisa a cada 10 s enquanto está no Multijogador (na lista, na sala ou jogando)
+const ONDE = ['lista', 'sala', 'jogo'], txtPres = m => ['pres', m.pub, m.nick, m.st, m.t].join('|');
+let adeus = null, ultimo = 0, resposta = 0;
+async function presenca() {
+  if (!C || !Qd) return; const eu = C, t = ultimo = Math.max(ultimo + 2, Date.now()), m = { pub: C.pub, nick: C.nick, st: R.jogando ? 'jogo' : R.sala ? 'sala' : 'lista', t }, f = { ...m, st: 'fim', t: t + 1 };
+  m.s = await assinaTxt(txtPres(m)); if (C !== eu) return; f.s = await assinaTxt(txtPres(f)); if (C !== eu || !Qd) return; adeus = f; Qd.publica('on', m); viuAlguem(m); // a despedida já fica assinada: ao fechar a página não dá tempo de assinar
+}
+function avisaSaida() { if (Qd && adeus) Qd.publica('on', adeus); adeus = null; }
+async function viuAlguem(m) {
+  if (!m || typeof m !== 'object' || typeof m.pub !== 'string' || m.pub.length > 120 || typeof m.s !== 'string' || m.s.length > 200 || typeof m.nick !== 'string' || !Number.isFinite(m.t) || !(ONDE.includes(m.st) || m.st === 'fim')) return;
+  const nick = limpo(m.nick, 16), v = R.online.get(m.pub); if (nick.length < 2 || nick !== m.nick || (v && m.t <= v.t) || (!v && R.online.size >= 200) || !await confere(m.pub, txtPres(m), m.s)) return;
+  const tag = await marca(m.pub), w = R.online.get(m.pub); if (w && m.t <= w.t) return;
+  if (m.st === 'fim') { if (w) { w.t = m.t; w.fora = true; } R.aoOnline(); return; }
+  const con = le('ch_conhecidos', {}), k = chNick(nick), meu = C && k === chNick(C.nick) && C.pub !== m.pub;
+  if (!tem(con, k) && !(C && C.pub === m.pub)) { con[k] = m.pub; const ks = Object.keys(con); while (ks.length > 80) delete con[ks.shift()]; try { grava('ch_conhecidos', con); } catch (e) { } }
+  R.online.set(m.pub, { nick, tag, st: m.st, t: m.t, visto: Date.now(), repetido: meu || (tem(con, k) && con[k] !== m.pub), eu: !!C && C.pub === m.pub }); R.aoOnline();
+}
+function limpaOnline() { let m = false; for (const [k, o] of R.online) if (Date.now() - o.visto > 80000) { R.online.delete(k); m = true; } if (m) R.aoOnline(); } // 80 s: aba escondida só avisa 1 vez por minuto
+setInterval(() => { limpaOnline(); presenca(); }, 10000);
+export const listaOnline = () => [...R.online.values()].filter(o => !o.fora).sort((a, b) => b.eu - a.eu || a.nick.localeCompare(b.nick));
+// "quem está aí?": salas e jogadores respondem na hora (mensagem recebida não sofre o freio que o navegador põe em aba escondida)
+function pergunta() { if (Qd) Qd.publica('quem', 1); }
+function responde() { const n = Date.now(); if (n - resposta < 1200) return; resposta = n; anuncia(); presenca(); }
+
 export const suportado = () => !!(window.RTCPeerConnection && window.isSecureContext && crypto.subtle);
-function quadroLigado() { if (!Qd) Qd = quadro(n => { R.servidores = n; R.aoServidor(n); }); return Qd; }
+function quadroLigado() { if (!Qd) { Qd = quadro(n => { R.servidores = n; R.aoServidor(n); pergunta(); presenca(); }); Qd.assina('on', viuAlguem); Qd.assina('quem', responde); } return Qd; }
 function anotaSala(a) { // aviso de sala vindo de fora: só entra o que tem a forma certa
   if (!a || typeof a !== 'object' || !/^[A-Z2-9]{5}$/.test(a.id) || typeof a.pk !== 'string' || a.pk.length > 120) return null;
   return { id: a.id, pk: a.pk, nome: limpo(a.nome, 28) || 'Sala', dono: limpo(a.dono, 16) || '?', modo: ['coop', 'moba', 'moba4'].includes(a.modo) ? a.modo : 'coop', missao: limpo(a.missao, 8), mapa: limpo(a.mapa, 12), n: Math.min(4, +a.n || 1), max: +a.max === 4 ? 4 : 2, jogando: !!a.jogando, t: Date.now() };
 }
 export function abreLista() {
   quadroLigado().assina('salas', a => { if (a && a.fim && typeof a.id === 'string') { R.salas.delete(a.id); R.aoLista(); return; } const s = anotaSala(a); if (!s || (R.salas.size > 200 && !R.salas.has(s.id))) return; R.salas.set(s.id, s); R.aoLista(); });
-  clearInterval(abreLista.t); abreLista.t = setInterval(() => { let m = false; for (const [k, s] of R.salas) if (Date.now() - s.t > 14000) { R.salas.delete(k); m = true; } if (m) R.aoLista(); }, 2000);
+  clearInterval(abreLista.t); abreLista.t = setInterval(() => { let m = false; for (const [k, s] of R.salas) if (Date.now() - s.t > 80000) { R.salas.delete(k); m = true; } if (m) R.aoLista(); }, 2000);
 }
 export function fechaLista() { clearInterval(abreLista.t); if (Qd) Qd.larga('salas'); R.salas.clear(); }
-export function desliga() { fechaLista(); if (Qd) Qd.fecha(); Qd = null; R.servidores = 0; }
-const jogador = (id, nick, dono) => ({ id, nick: limpo(nick, 16) || 'Jogador', eq: 'A', veic: 'tank', pronto: !!dono, ping: 0, dono: !!dono });
+export function desliga() { avisaSaida(); R.online.clear(); fechaLista(); if (Qd) Qd.fecha(); Qd = null; R.servidores = 0; }
+const jogador = (id, nick, dono) => ({ id, nick: limpo(nick, 16) || 'Jogador', eq: 'A', veic: 'tank', pronto: !!dono, ping: 0, dono: !!dono, tag: dono && C ? C.tag : '' });
 const resumo = () => { const s = R.sala; return { id: s.id, pk: par.pub, nome: s.nome, dono: s.jog[0].nick, modo: s.modo, missao: s.missao, mapa: s.mapa, n: s.jog.length, max: s.max, jogando: R.jogando }; };
 function anuncia() { if (!R.sala || !R.dono) return; const a = resumo(); Qd.publica('r/' + a.id, a); if (R.sala.publica) Qd.publica('salas', a); }
 export function espalha() { if (R.dono && R.sala) { for (const c of conv.values()) if (c.dentro) c.L.ev({ k: 'sala', s: R.sala }); R.aoSala(); } }
@@ -104,7 +160,7 @@ export async function criaSala({ nick, nome, modo, missao, max, publica }) {
   R.dono = true; R.jogando = false; R.eu = 'H' + idNovo(7);
   R.sala = { id: idNovo(5), nome: limpo(nome, 28) || 'Sala de ' + (limpo(nick, 16) || 'Jogador'), modo, missao, mapa: 'serra', clima: '', veics: VEIC_REDE.slice(), max, publica: !!publica, jog: [jogador(R.eu, nick, true)] };
   Qd.assina('s/' + R.sala.id, m => pedido(m).catch(() => { }));
-  anuncia(); clearInterval(relogio); relogio = setInterval(() => { anuncia(); bate(); }, 4000); setTimeout(anuncia, 1500);
+  anuncia(); presenca(); clearInterval(relogio); relogio = setInterval(() => { anuncia(); bate(); }, 4000); setTimeout(anuncia, 1500);
   R.aoSala(); return R.sala;
 }
 // convidado bateu na porta: confere, responde cifrado e espera a ligação direta abrir
@@ -117,12 +173,13 @@ async function pedido(m) {
   try { k = await chave(par, m.pk); o = await abre(k, m); } catch (e) { conv.delete(m.de); return; }
   const nega = async txt => { c.resp = await fecha(k, { nao: txt }); Qd.publica(volta, c.resp); setTimeout(() => conv.delete(m.de), 8000); };
   if (o.v !== VERSAO_REDE) return nega('Versões diferentes do jogo: os dois devem recarregar a página (Ctrl+F5).');
+  let tag = ''; if (o.ct) { if (typeof o.ct.pub !== 'string' || !await confere(o.ct.pub, 'sala|' + par.pub + '|' + m.pk, o.ct.s)) return nega('Não deu para confirmar a sua conta. Recarregue a página (Ctrl+F5).'); tag = await marca(o.ct.pub); }
   if (R.jogando) return nega('A partida desta sala já começou.');
   if (R.sala.jog.length >= R.sala.max) return nega('A sala está cheia.');
   c.L = ligacao(() => { // abriu
     if (!R.sala || R.jogando || R.sala.jog.length >= R.sala.max) { c.L.ev({ k: 'fora', txt: 'A sala encheu ou a partida já começou.' }); setTimeout(() => c.L.fim(), 500); conv.delete(m.de); return; }
     c.dentro = true; const nicks = R.sala.jog.map(j => j.nick); let n = limpo(o.nick, 14) || 'Jogador', base = n, q = 2; while (nicks.includes(n)) n = base + ' ' + q++;
-    const novo = jogador(m.de, n); if (!R.sala.veics.includes(novo.veic)) novo.veic = R.sala.veics[0]; R.sala.jog.push(novo); espalha(); anuncia(); diz('', n + ' entrou na sala.');
+    const novo = jogador(m.de, n); novo.tag = tag; if (!R.sala.veics.includes(novo.veic)) novo.veic = R.sala.veics[0]; R.sala.jog.push(novo); espalha(); anuncia(); diz('', n + ' entrou na sala.');
   }, (L, x) => doConvidado(c, x), () => tira(m.de, 'caiu'));
   setTimeout(() => { if (!c.dentro && conv.get(m.de) === c) { c.L.fim(); conv.delete(m.de); } }, 30000);
   await c.L.pc.setRemoteDescription(o.of); await c.L.pc.setLocalDescription(await c.L.pc.createAnswer()); await candidatos(c.L.pc);
@@ -152,7 +209,7 @@ function diz(de, txt) { if (!txt) return; for (const c of conv.values()) if (c.d
 export function fala(txt) { txt = limpo(txt, 160); if (!txt || !R.sala) return; if (R.dono) diz(R.sala.jog[0].nick, txt); else if (host) host.ev({ k: 'fala', txt }); }
 export function escolhe(x) { if (!R.sala) return; if (R.dono) { ajusta(R.sala.jog[0], x); espalha(); } else if (host) host.ev({ k: 'eu', ...x }); }
 export function mudaSala(x) { if (!R.dono || !R.sala || R.jogando) return; Object.assign(R.sala, x); if (R.sala.modo !== 'moba') for (const j of R.sala.jog) j.eq = 'A'; for (const j of R.sala.jog) { if (!j.dono) j.pronto = false; if (!R.sala.veics.includes(j.veic)) j.veic = R.sala.veics[0]; } espalha(); anuncia(); }
-export function partida(on) { R.jogando = on; if (R.dono) { for (const j of R.sala ? R.sala.jog : []) if (!j.dono) j.pronto = false; anuncia(); } }
+export function partida(on) { R.jogando = on; if (R.dono) { for (const j of R.sala ? R.sala.jog : []) if (!j.dono) j.pronto = false; anuncia(); } presenca(); }
 
 // entrar por código (a lista usa o mesmo caminho): espera o anúncio da sala, manda a oferta cifrada e aguarda a resposta
 export async function entraSala(codigo, nick, aviso = () => { }) {
@@ -161,7 +218,7 @@ export async function entraSala(codigo, nick, aviso = () => { }) {
   const espera = (ms, txt, f) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error(txt)), ms); f(v => { clearTimeout(t); ok(v); }, e => { clearTimeout(t); no(e); }); });
   let s = R.salas.get(codigo);
   try {
-    if (!s) { aviso('Procurando a sala ' + codigo + '…'); s = await espera(20000, 'Não achei a sala ' + codigo + '. Confira o código e se o dono está com a sala aberta.', ok => Qd.assina('r/' + codigo, a => { const q = anotaSala(a); if (q && q.id === codigo) ok(q); })); }
+    if (!s) { aviso('Procurando a sala ' + codigo + '…'); s = await espera(25000, 'Não achei a sala ' + codigo + '. Confira o código e se o dono está com a sala aberta.', ok => { Qd.assina('r/' + codigo, a => { const q = anotaSala(a); if (q && q.id === codigo) ok(q); }); pergunta(); }); }
     if (cancelado()) throw new Error('Cancelado.');
     aviso('Conectando direto com ' + s.dono + '…');
     const meu = idNovo(8), p = await parNovo(), k = await chave(p, s.pk);
@@ -169,11 +226,11 @@ export async function entraSala(codigo, nick, aviso = () => { }) {
       const l = ligacao(ok, (x, m) => doDono(m), () => { if (host === l) { const txt = 'A conexão com o dono da sala caiu.'; largaTudo(); R.aoFim(txt); } else no(new Error('A conexão direta falhou.')); });
       entraSala.l = l; let on = false;
       Qd.assina('p/' + meu, async m => { if (on || !m || !m.c) return; let o; try { o = await abre(k, m); } catch (e) { return; } if (o.nao) return no(new Error(limpo(o.nao, 120))); if (o.an && !on) { on = true; try { await l.pc.setRemoteDescription(o.an); } catch (e) { no(e); } } });
-      (async () => { await l.pc.setLocalDescription(await l.pc.createOffer()); await candidatos(l.pc); const d = l.pc.localDescription, ped = { de: meu, pk: p.pub, ...await fecha(k, { v: VERSAO_REDE, nick: limpo(nick, 16), of: { type: d.type, sdp: d.sdp } }) };
+      (async () => { await l.pc.setLocalDescription(await l.pc.createOffer()); await candidatos(l.pc); const d = l.pc.localDescription, ct = C ? { pub: C.pub, s: await assinaTxt('sala|' + s.pk + '|' + p.pub) } : undefined, ped = { de: meu, pk: p.pub, ...await fecha(k, { v: VERSAO_REDE, nick: limpo(nick, 16), ct, of: { type: d.type, sdp: d.sdp } }) };
         for (let i = 0; i < 6 && !on && !cancelado() && !l.aberto; i++) { Qd.publica('s/' + codigo, ped); await new Promise(r => setTimeout(r, 4000)); } })().catch(no);
     });
     if (cancelado()) { L.fim(); throw new Error('Cancelado.'); }
-    host = L; R.dono = false; R.jogando = false; R.eu = meu; Qd.larga('p/' + meu); if (!R.sala) R.sala = { id: codigo, nome: s.nome, modo: s.modo, missao: s.missao, max: s.max, jog: [] }; R.aoSala(); return R.sala;
+    host = L; R.dono = false; R.jogando = false; R.eu = meu; Qd.larga('p/' + meu); if (!R.sala) R.sala = { id: codigo, nome: s.nome, modo: s.modo, missao: s.missao, max: s.max, jog: [] }; R.aoSala(); presenca(); return R.sala;
   } catch (e) { if (entraSala.l && entraSala.l !== host) entraSala.l.fim(); throw e; } finally { if (Qd) Qd.larga('r/' + codigo); }
 }
 function doDono(x) {
@@ -188,8 +245,8 @@ export async function saiSala() {
   tentativa++; if (!R.sala) return;
   if (R.dono) { Qd && Qd.publica('salas', { id: R.sala.id, fim: 1 }); for (const c of conv.values()) if (c.dentro) c.L.ev({ k: 'fora', txt: 'O dono fechou a sala.' }); } else if (host) host.ev({ k: 'tchau' });
   const c = [...conv.values()].map(x => x.L).filter(Boolean), h = host; host = null; conv.clear(); const id = R.sala.id, d = R.dono; clearInterval(relogio); R.sala = null; R.dono = false; R.jogando = false; if (d && Qd) Qd.larga('s/' + id);
-  await new Promise(r => setTimeout(r, 150)); for (const l of c) l.fim(); if (h) h.fim();
+  await new Promise(r => setTimeout(r, 150)); for (const l of c) l.fim(); if (h) h.fim(); presenca();
 }
-addEventListener('pagehide', () => { if (R.sala) saiSala(); });
+addEventListener('pagehide', () => { avisaSaida(); if (R.sala) saiSala(); });
 // ---------- mensagens da partida. Dono: para todos (menos 'menos') ou só para um; convidado: sempre para o dono
 export function manda(o, rapido, so, menos) { const f = rapido ? 'st' : 'ev'; if (R.dono) { for (const c of conv.values()) if (c.dentro && (!so || c.id === so) && c.id !== menos) c.L[f](o); } else if (host) host[f](o); }
