@@ -6585,6 +6585,7 @@ function supportStep(v, dt) {
     for (const e of enemies) {
       if (!e.alive || e.dying || !e.hostile) continue;
       const objT = e.kind === 'dropship' || e.boss, d = e.pos.distanceTo(gp), R0 = (e.def.air ? rAir : rGround) * (objT ? 1.8 : 1); if (d > R0) continue;
+      if (e.netV && d > 260) continue; // jogador rival: a IA só atira de perto (a torreta da base A alcançava quem saía da base B)
       if (e.lane && d > 220) continue; // MOBA: robô da pista só de perto (a IA não limpa a pista da base inimiga lá de casa)
       if (e.mxDef && d > 260) continue; // posto Ossari e torres de interferência: ninguém da IA atira de longe (nem de dentro da base); o comboio aliado só abre fogo quando chega
       if (e !== s.tgt && shotHitsBase(gp, e.pos)) continue; // inimigo atrás/dentro da base: a linha de tiro atingiria os prédios
