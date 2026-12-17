@@ -2698,7 +2698,7 @@ const twNa = (P, b) => b.tw.P === P || (LANE.hub && (tmB(b) === P.ta || tmB(b) =
 const siteDe = t => t === 'A' ? { x: 0, z: 0 } : baseOf(t) || { x: 0, z: 0 };
 // ---- abates rendem minério; torre que cai abala a base dela e reforça a pista de quem derrubou
 function mobaOuro(L) { return L ? L.st.ouro || 0 : 0; }
-function mobaGanha(n) { if (!n || !G.res) return; G.res.minerio = Math.min(RES_CAP.minerio, G.res.minerio + n); }
+function mobaGanha(n) { if (!n || !G.res) return; G.res.minerio = Math.min(resCap('minerio'), G.res.minerio + n); }
 function mobaPaga(u, src, quem) { const n = mobaOuro(u.lane); if (!n || !LW.on) return; if (src === 'net' && NET.host) Rede.manda({ k: 'ou', n }, false, quem); else if (src !== 'lane' && src !== 'net' && hostile('A', u.lane.team)) mobaGanha(n); }
 function mobaTorreCaiu(b) {
   const t = tmB(b), P = b.tw.P; b.tw.caiu = true; if (LANE.dip) return;
@@ -3391,6 +3391,8 @@ function updateHalos() {
 // Combustível -> reabastece veículos (sem ele, ficam a seco); Munição -> rearme; Hangar/Centro -> reparo
 // recursos da base (como num RTS): minério e energia -> fortalecer/comprar tecnologias (futuro);
 // munição e energia -> vitais para as máquinas; combustível -> veículos. Cada prédio produz enquanto estiver de pé.
+// 17/12: campanha sem limite; no Arcade o teto é 10000 (munição 100000: as armas gastam muito mais)
+const resCap = k => G.mission && G.mission.arcade ? (k === 'municao' ? 100000 : 10000) : Infinity;
 const RES_CAP = { minerio: Infinity, energia: Infinity, municao: Infinity, combustivel: Infinity }; // 17/12: sem limite (os recursos se acumulam na campanha)
 const RES_NAME = { minerio: '⛏ Minério', energia: '⚡ Energia', municao: '🎯 Munição', combustivel: '⛽ Combustível' };
 function resetResources() { G.res = { minerio: 0, energia: 150, municao: 250, combustivel: 250 }; }
@@ -3400,12 +3402,13 @@ function loadCampRes() { const s = store.get('ch_res', null); if (s && campRes()
 function saveCampRes() { if (campRes() && G.res) store.set('ch_res', Object.fromEntries(Object.entries(G.res).map(([k, v]) => [k, Math.max(0, Math.round(v))]))); }
 function updateResources(dt) {
   if (!G.res) resetResources();
+  if (G.mission && G.mission.arcade) arcSupplyStep(dt);
   const r = G.res, en = baseSupply('Gerador'), mine = baseSupply('Mineração'), am = baseSupply('Munição'), fu = baseSupply('Combustível');
-  const tg = G.tech || {}; r.energia = Math.min(RES_CAP.energia, r.energia + 4 * en * (tg.ger ? 1.6 : 1) * dt);
+  const tg = G.tech || {}; r.energia = Math.min(resCap('energia'), r.energia + 4 * en * (tg.ger ? 1.6 : 1) * dt);
   const pw = r.energia > 1 ? 1 : .25; // sem energia, as fábricas quase param
-  r.minerio = Math.min(RES_CAP.minerio, r.minerio + 3 * mine * pw * (tg.min ? 1.5 : 1) * dt); r.energia = Math.max(0, r.energia - .8 * mine * dt);
-  r.municao = Math.min(RES_CAP.municao, r.municao + 2.5 * am * pw * dt); r.energia = Math.max(0, r.energia - .6 * am * dt);
-  r.combustivel = Math.min(RES_CAP.combustivel, r.combustivel + 2 * fu * dt);
+  r.minerio = Math.min(resCap('minerio'), r.minerio + 3 * mine * pw * (tg.min ? 1.5 : 1) * dt); r.energia = Math.max(0, r.energia - .8 * mine * dt);
+  r.municao = Math.min(resCap('municao'), r.municao + 2.5 * am * pw * dt * (G.mission && G.mission.arcade ? 10 : 1)); r.energia = Math.max(0, r.energia - .6 * am * dt);
+  r.combustivel = Math.min(resCap('combustivel'), r.combustivel + 2 * fu * dt);
   const mb = buildings.find(b => b.name === 'Mineração' && tmB(b) === 'A'); if (mb && mb.alive && mb.mesh.userData.drill) { const d = mb.mesh.userData.drill; d.rotation.y += dt * 4 * pw; d.position.y = 2.2 + Math.sin(G.time * 1.3) * .35; }
   if (tg.rep) for (const v of vehicles) if (!v.net && v.alive && v.hp < v.maxHp && G.time - (v.hitT ?? -99) > 5) v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .01 * dt); // reparo de campo
   if ((G.resT = (G.resT || 0) - dt) <= 0) { G.resT = .5; drawResources(); if (TECH.open) techDraw(); }
@@ -3418,9 +3421,11 @@ function drawResources() {
 }
 // 17/12: barra de recursos no topo da tela (estilo jogo de estratégia): ícone, nome e quantidade
 function drawTopRes() {
-  let el = $('topRes'); if (!el) { const o = $('obj'); if (!o) return; el = document.createElement('div'); el.id = 'topRes'; o.parentNode.appendChild(el); }
+  let el = $('topRes'); if (!el) { const o = $('obj'); if (!o) return; el = document.createElement('div'); el.id = 'topRes'; o.parentNode.appendChild(el); el.onclick = e => { const s = e.target.closest('[data-res]'); if (s) prioUp(s.dataset.res); }; }
   const ic = { minerio: '⛏', energia: '⚡', municao: '🎯', combustivel: '⛽' }, nm = { minerio: 'Minério', energia: 'Energia', municao: 'Munição', combustivel: 'Combustível' };
-  el.innerHTML = Object.keys(ic).map(k => { const v = Math.floor(G.res[k] || 0), low = k !== 'minerio' && v < 30; return '<span' + (low ? ' class="low"' : '') + '><i>' + ic[k] + '</i><small>' + nm[k] + '</small><b>' + v + '</b></span>'; }).join('')
+  const pr = vehicles.some(v => v.kind === 'saucer') && CARGO.items.some(o => o.supplyBox);
+  el.innerHTML = Object.keys(ic).map(k => { const v = Math.floor(G.res[k] || 0), low = k !== 'minerio' && v < 30, cap = resCap(k); return '<span data-res="' + k + '"' + (low ? ' class="low"' : '') + ' title="Clique: o disco coleta este primeiro">' + (pr ? '<em>' + (SUP_PRIO.indexOf(k) + 1) + 'º</em>' : '') + '<i>' + ic[k] + '</i><small>' + nm[k] + '</small><b>' + v + (cap < Infinity ? '<small>/' + cap + '</small>' : '') + '</b></span>'; }).join('')
+    + (G.mission && G.mission.arcade ? '<span><small>No mapa: ' + Object.entries(ARC.left).map(([k, n]) => ic[k] + ' ' + n).join(' ') + '</small></span>' : '')
     + '<span><i>🪖</i><small>Exército</small><b>' + armyCount().ativos + '</b></span>';
   el.style.display = G.state === 'play' ? 'flex' : 'none';
 }
@@ -7097,11 +7102,38 @@ function supplyScatter() {
     const res = ['municao', 'energia', 'combustivel', 'minerio'][n % 4];
     addCargo('suprimento', x, z, { supplyBox: true, res, amt: 500, reforcado: true }); n++; }
 }
+// 17/12: Arcade — o mapa tem um estoque limitado de cada recurso, que aparece aos poucos em caixas (até 8 ao mesmo tempo).
+// Dá para chegar a 5000 de cada bem antes de acabar (estoque 15000; munição 150000 em caixas de 5000).
+const ARC = { left: {}, t: 0 };
+const ARC_AMT = { municao: 5000, energia: 500, combustivel: 500, minerio: 500 };
+function arcSupplyInit() {
+  ARC.left = { municao: 150000, energia: 15000, combustivel: 15000, minerio: 15000 }; ARC.t = 0;
+  if (G.res) G.res.municao *= 10; // munição com base 10× maior
+  if (!CARGO.zones.some(q => q.name === 'base')) mxBaseRing(rand(0, TAU), 30);
+  for (let i = 0; i < 6; i++) arcSpawnOne();
+}
+function arcSpawnOne() {
+  const ks = Object.keys(ARC.left).filter(k => ARC.left[k] > 0); if (!ks.length) return false;
+  const live = {}; for (const o of CARGO.items) if (o.supplyBox && o.alive) live[o.res] = (live[o.res] || 0) + 1;
+  const res = ks.sort((a, b) => (live[a] || 0) - (live[b] || 0))[0];
+  for (let k = 0; k < 60; k++) { const a = rand(0, TAU), d = rand(260, 760), x = Math.cos(a) * d, z = Math.sin(a) * d;
+    if (heightAt(x, z) < region.water + 1.5 || buildings.some(b => Math.hypot(b.pos.x - x, b.pos.z - z) < b.radius + 20) || CARGO.items.some(o => o.alive && Math.hypot(o.x - x, o.z - z) < 70)) continue;
+    const amt = Math.min(ARC_AMT[res], ARC.left[res]); ARC.left[res] -= amt;
+    addCargo('suprimento', x, z, { supplyBox: true, res, amt, reforcado: true }); return true; }
+  return false;
+}
+function arcSupplyStep(dt) {
+  if ((ARC.t -= dt) > 0) return; ARC.t = 12;
+  if (CARGO.items.filter(o => o.supplyBox && o.alive && !o.delivered).length < 8) arcSpawnOne();
+}
+// ordem de coleta do disco da IA (clique no recurso na barra do topo para pôr em 1º)
+const SUP_PRIO = store.get('ch_prio', ['municao', 'energia', 'combustivel', 'minerio']);
+function prioUp(k) { const i = SUP_PRIO.indexOf(k); if (i > 0) { SUP_PRIO.splice(i, 1); SUP_PRIO.unshift(k); store.set('ch_prio', SUP_PRIO); radio('Disco de apoio: coletar ' + RES_INFO[k].nome + ' primeiro.'); drawTopRes(); } }
 function saucerFetch(v, s, dt) {
   const L = v.load || (v.load = []), zone = CARGO.zones.find(q => q.name === 'base'); if (!zone) return false;
   const carry = L.find(o => o.supplyBox); let goal = zone;
   if (!carry) { if (s.box && (!s.box.alive || s.box.carried || s.box.falling)) s.box = null;
-    if (!s.box) { let bd = 1e9; for (const o of CARGO.items) { if (!o.supplyBox || !o.alive || o.carried || o.falling || cargoZoneAt(o.x, o.z) || vehicles.some(w => w !== v && w.sup && w.sup.box === o)) continue; const d = Math.hypot(o.x - v.pos.x, o.z - v.pos.z); if (d < bd) { bd = d; s.box = o; } } }
+    if (!s.box) { let bd = 1e9; for (const o of CARGO.items) { if (!o.supplyBox || !o.alive || o.carried || o.falling || cargoZoneAt(o.x, o.z) || vehicles.some(w => w !== v && w.sup && w.sup.box === o)) continue; const pi = SUP_PRIO.indexOf(o.res), d = Math.hypot(o.x - v.pos.x, o.z - v.pos.z) + (pi < 0 ? 4 : pi) * 900; /* prioridade pesa mais que a distância */ if (d < bd) { bd = d; s.box = o; } } }
     if (!s.box) return false; goal = s.box; }
   const dx = goal.x - v.pos.x, dz = goal.z - v.pos.z, d = Math.hypot(dx, dz) || 1, gy = Math.max(heightAt(v.pos.x, v.pos.z), region.water);
   const alt = d > 60 ? 45 : carry ? 12 : 16, sp = Math.min(38, d * 1.6 + 8), k = Math.min(1, 3 * dt);
@@ -7796,7 +7828,7 @@ function cargoDeliver(o) {
   const k = o.cargo || 'caixa'; CARGO.got[k] = (CARGO.got[k] || 0) + 1;
   if (o.fromTruck && MX && MX.esc) MX.esc.saved++; // escolta: contêiner de caminhão destruído salvo
   let msg = `${capFirst(cargoName(o))} entregue`;
-  if (o.res && G.res) { G.res[o.res] = Math.min(RES_CAP[o.res] || 1e9, (G.res[o.res] || 0) + (o.amt || 120)); msg += ` (+${o.amt || 120} ${RES_INFO[o.res].nome})`; }
+  if (o.res && G.res) { G.res[o.res] = Math.min(resCap(o.res), (G.res[o.res] || 0) + (o.amt || 120)); msg += ` (+${o.amt || 120} ${RES_INFO[o.res].nome})`; }
   if (o.people) { CARGO.people += o.people; msg += `: ${o.people} civis a salvo (${CARGO.people} no total)`; }
   if (o.supply || k === 'caixa') { if (G.res) { G.res.municao += 40; G.res.combustivel += 40; } }
   radio(msg + '.'); sfx('beep');
@@ -9766,16 +9798,16 @@ function startMission(m, arcadeVeh) {
   setTimeout(() => { if (G.state === 'play') warmFx(); }, 120); // depois que céu, névoa e câmera da missão já estão prontos // pré-compila shaders: evita engasgos na 1ª explosão
   clearEntities(); cargoReset();
   LANE.want = !!m.moba; LANE.teams = m.teams || 2; LANE.hub = !!m.hub; LANE.dip = !!m.dip; LANE.duo = !!m.duo; LANE.cruz = !!m.cruz; LANE.fort = !!m.fort; TEAM.on = LANE.teams > 2; dipReset(); if (DIP.el) { DIP.open = false; DIP.el.style.display = 'none'; } // MOBA: o mundo ganha a pista com luzinhas (e, no de alianças, 4 equipes)
-  RW.on = !!m.runway && !m.moba && !m.arcade;
+  RW.on = (!!m.runway && !m.moba && !m.arcade) || (!!m.arcade && arcadeVeh === 'all');
   buildWorld(NET.on ? NET.mapa : REGIONS[0]);
   for (const b of buildings) if (b.alive && b.stage === undefined) prepBuilding(b); // rombos + esqueleto prontos antes do 1º tiro (sem compilar shader no meio do combate)
   G.mission = m; G.mode = m.arcade ? 'arcade' : m.moba ? 'moba' : 'campaign'; wearSave(); wearLoad(m.id || 'arcade');
   if (S.missionLighting) applyPreset(m.arcade ? 'Savana em faixas' : (m.preset || 'Noite Ossari (retrô)'), true);
-  const list = m.arcade ? (arcadeVeh === 'all' ? ['turret', 'tank', 'heli', 'bigfoot'] : [arcadeVeh]) : m.vehicles;
+  const list = m.arcade ? (arcadeVeh === 'all' ? ['turret', 'tank', 'heavy', 'heli', 'saucer', 'gaviao', 'hover', 'bigfoot', 'corisco', 'drone'] : [arcadeVeh, 'saucer']) : m.vehicles; /* 17/12: Arcade = todos os 10, sempre com o disco coletando recursos */
   m.vehiclesUsed = list;
   vehicles.length = 0; G.tech = {}; // tecnologias são por missão: zera antes de criar os veículos (senão nasciam blindados)
   for (const k of list.slice(0, VEH_MAX)) createVehicle(k); // no máximo 10 (teclas 1–9 e 0)
-  if (RW.on && list.includes('gaviao')) for (const dz of [-8, 8]) { const w = createVehicle('gaviao'); w.pos.x -= 24; w.pos.z += dz; w.wing = true; } // ala: 2 caças da IA
+  if (RW.on && (list.includes('gaviao') || (m.arcade && arcadeVeh === 'all'))) for (const dz of [-8, 8]) { const w = createVehicle('gaviao'); w.pos.x -= 24; w.pos.z += dz; w.wing = true; } // ala: 2 caças da IA
   if (m.arcade) G.arcadeVeh = arcadeVeh;
   if (NET.on) netVehicles();
   if (LANE.on) mobaFormation();
@@ -9801,7 +9833,7 @@ function startMission(m, arcadeVeh) {
   resetResources(); loadCampRes(); G.tech = {}; if (TECH.el) { TECH.open = false; TECH.el.style.display = 'none'; } hideBanner(); clearRepairs(); G.crashFail = null; G.rotorMsgT = 0; G.techs = 1; G.supOn = {}; G.failReason = ''; G.bossFloorMsg = false; G.coverBase = undefined; G.waveRot = 0; G.wavePincer = false; G.waveGround = undefined; // começa com 1 técnico
   RESC.on = false;
   try { mxSetup(m); } catch (err) { console.error('[missões] mxSetup', err); }
-  try { if (!m.arcade && !m.moba && (m.vehicles || []).includes('saucer')) supplyScatter(); } catch (err) { console.error('[missões] suprimentos', err); }
+  try { if (m.arcade) arcSupplyInit(); else if (!m.moba && (m.vehicles || []).includes('saucer')) supplyScatter(); } catch (err) { console.error('[missões] suprimentos', err); }
   try { coopSetup(m); } catch (err) { console.error('[cooperativa] coopSetup', err); }
   try { lwSetup(m); } catch (err) { console.error('[MOBA] lwSetup', err); LW.on = false; }
   if (m.moba && G.res) G.res.minerio = LANE.dip ? 200 : 100; // alianças: começa com 200 de minério para negociar

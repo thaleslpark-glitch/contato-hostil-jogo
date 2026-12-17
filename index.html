@@ -68,7 +68,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 .panel{position:absolute;background:var(--glass);border:1px solid var(--line);padding:10px 14px}
 #obj{left:16px;top:42px;max-width:380px}
 #topRes{position:absolute;left:0;right:0;top:0;height:30px;display:flex;justify-content:center;align-items:center;gap:22px;background:linear-gradient(#4a3520,#2a1d10);border-bottom:2px solid #c9a24a;box-shadow:0 2px 8px #0008;font:700 14px system-ui;color:#f3e2b8;text-shadow:0 1px 2px #000;z-index:3;pointer-events:none}
-#topRes span{display:flex;align-items:center;gap:6px;padding:0 10px;border-left:1px solid #c9a24a55}#topRes span:first-child{border-left:0}#topRes b{color:#fff;min-width:34px;text-align:right}#topRes i{font-style:normal;font-size:16px}#topRes small{opacity:.7;font-weight:600}#topRes .low b{color:#ff7a6a}
+#topRes span{display:flex;align-items:center;gap:6px;padding:0 10px;border-left:1px solid #c9a24a55;pointer-events:auto;cursor:pointer}#topRes em{font-style:normal;font-size:11px;color:#ffd27a;background:#0006;border-radius:6px;padding:0 4px}#topRes span:first-child{border-left:0}#topRes b{color:#fff;min-width:34px;text-align:right}#topRes i{font-style:normal;font-size:16px}#topRes small{opacity:.7;font-weight:600}#topRes .low b{color:#ff7a6a}
 .ph{font-size:12px;opacity:.7;margin:0 0 4px}
 #objList{list-style:none;margin:0;padding:0;font-size:15px}
 #objList li.done{color:var(--hud2);text-decoration:line-through;opacity:.8}
@@ -218,9 +218,9 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <h2>Arcade</h2>
   <p class="tag">Defenda a base contra ondas cada vez maiores. Atire nos orbes para pegar bônus.</p>
   <button class="btn" data-arcade="turret">Torreta AA Tupã<small>Fixa, canhão rápido e mísseis SAM</small></button>
-  <button class="btn" data-arcade="tank">Tanque Jaguar<small>Metralhadora com mira livre e míssil perseguidor pelo canhão</small></button>
+  <button class="btn" data-arcade="tank">Tanque Jaguar<small>Míssil reto pelo canhão e lança-mísseis no teto</small></button>
   <button class="btn" data-arcade="heli">Helicóptero Harpia<small>Canhão 30mm e foguetes guiados</small></button>
-  <button class="btn" data-arcade="all">Todos os veículos<small>Troque com F perto de outro veículo</small></button>
+  <button class="btn" data-arcade="all">Todos os veículos<small>Os 10 veículos (teclas 1–9 e 0), pista com caças e disco coletando recursos</small></button>
   <p id="arcadeBest" class="foot"></p>
   <button class="btn" data-go="sMenu">Voltar</button>
 </div></section>
@@ -290,6 +290,6 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" id="btnHelpBack">Voltar</button>
 </div></section>
 
-<script type="module" src="./main.js?v=20261217p"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
+<script type="module" src="./main.js?v=20261217q"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
 </body>
 </html>
