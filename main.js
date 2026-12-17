@@ -3040,7 +3040,7 @@ function dipToggle(on = !DIP.open) {
 
 // ============================================================ base
 // resistência do material: >1 aguenta mais (concreto armado), <1 cede fácil (madeira/tijolo)
-const RES = { 'Centro de comando': 3, 'Hangar': 1.6, 'Gerador': 1.4, 'Radar': 1.1, 'Combustível': .7, 'Munição': 1.2, 'Mineração': 1.4, 'Casa': .3 };
+const RES = { 'Centro de comando': 3, 'Hangar': 1.6, 'Gerador': 1.4, 'Radar': 1.1, 'Combustível': .7, 'Arsenal': 1.2, 'Mineração': 1.4, 'Casa': .3 };
 const bY = b => b.baseY ?? region.baseH;
 function addBuilding(name, x, z, hp, radius, height, build, opt = {}) {
   const g = build(); const y = opt.y ?? region.baseH;
@@ -3344,7 +3344,7 @@ function buildBase(R, T = null) {
     g.add(box(10.2, .1, .1, M.glowG, 0, 1.25, 5.05), box(.1, .1, 10.2, M.glowG, -5.05, 1.25, 0));
     g.userData.drill = head; return g;
   });
-  AB('Munição', -48, -36, 420, 8, 6, () => {
+  AB('Arsenal', -48, -36, 420, 8, 6, () => {
     const g = new THREE.Group();
     g.add(rbox(13, 4.6, 9, .8, M.concrete, 0, 2.3, 0), rbox(13.6, .7, 9.6, .3, M.dark, 0, 4.8, 0));
     g.add(box(5, 3.4, .3, M.metal, 0, 1.7, 4.55), box(5.2, .25, .35, M.glowO || M.dark, 0, 3.55, 4.6));
@@ -3403,7 +3403,7 @@ function saveCampRes() { if (campRes() && G.res) store.set('ch_res', Object.from
 function updateResources(dt) {
   if (!G.res) resetResources();
   if (G.mission && G.mission.arcade) arcSupplyStep(dt);
-  const r = G.res, en = baseSupply('Gerador'), mine = baseSupply('Mineração'), am = baseSupply('Munição'), fu = baseSupply('Combustível');
+  const r = G.res, en = baseSupply('Gerador'), mine = baseSupply('Mineração'), am = baseSupply('Arsenal'), fu = baseSupply('Combustível');
   const tg = G.tech || {}; r.energia = Math.min(resCap('energia'), r.energia + 4 * en * (tg.ger ? 1.6 : 1) * dt);
   const pw = r.energia > 1 ? 1 : .25; // sem energia, as fábricas quase param
   r.minerio = Math.min(resCap('minerio'), r.minerio + 3 * mine * pw * (tg.min ? 1.5 : 1) * dt); r.energia = Math.max(0, r.energia - .8 * mine * dt);
@@ -4273,7 +4273,7 @@ function pickTarget(e) {
   const wantBase = e && e.role === 'base';
   // prioridade: radar e veículo do jogador; depois estruturas vitais (gerador, combustível, munição, comando)
   if (wantBase) { const radar = alive.find(b => b.name === 'Radar'); if (radar && Math.random() < .7) return radar;
-    for (const n of ['Gerador', 'Combustível', 'Munição', 'Centro de comando']) { const c = alive.filter(b => b.name === n); if (c.length && Math.random() < .75) return pick(c); } }
+    for (const n of ['Gerador', 'Combustível', 'Arsenal', 'Centro de comando']) { const c = alive.filter(b => b.name === n); if (c.length && Math.random() < .75) return pick(c); } }
   if (player && player.alive && (!wantBase || !alive.length)) return huntTarget();
   if (!alive.length) return player;
   // atacantes da base preferem o prédio mais próximo (e de vez em quando outro, para espalhar o dano)
@@ -4309,9 +4309,9 @@ function menuHit(at, b) {
 // rodadas de teste: cada rodada uma estratégia; mede quanto tempo a base leva para cair e guarda o resultado
 const MENU_STRATS = {
   apagar: { nome: 'Apagar as luzes', ordem: ['POSTES', 'Gerador', 'Radar'] },
-  foco: { nome: 'Foco no gerador', ordem: ['Gerador', 'Combustível', 'Munição', 'Radar', 'Centro de comando'] },
+  foco: { nome: 'Foco no gerador', ordem: ['Gerador', 'Combustível', 'Arsenal', 'Radar', 'Centro de comando'] },
   defesas: { nome: 'Cegar a defesa', ordem: ['Radar', 'Centro de comando', 'Gerador'] },
-  suprimentos: { nome: 'Cortar suprimentos', ordem: ['Combustível', 'Munição', 'Mineração', 'Hangar'] },
+  suprimentos: { nome: 'Cortar suprimentos', ordem: ['Combustível', 'Arsenal', 'Mineração', 'Hangar'] },
   espalhado: { nome: 'Ataque espalhado', ordem: [] }
 };
 const MAI = { strat: null, t: 0, done: false, wait: 0 };
@@ -5575,7 +5575,7 @@ function collapseBuilding(b, from) {
   if (b.lane && G.state === 'play') { if (!TEAM.on || tmB(b) === 'A' || (player && b.pos.distanceTo(player.pos) < 400)) { radio(tmB(b) === 'A' ? 'Perdemos uma torre na pista!' : TEAM.on ? 'Torre dos ' + TEAM.nome[tmB(b)] + ' derrubada na pista!' : 'Torre inimiga derrubada na pista!'); sfx(tmB(b) === 'A' ? 'alarm' : 'beep', .8); } }
   else if (tmB(b) !== 'A' && G.state === 'play') { radio((TEAM.on ? 'Base dos ' + TEAM.nome[tmB(b)] : 'Base inimiga') + ': ' + b.name + ' destruído!'); sfx('beep'); }
   if (b.name === 'Combustível' && tmB(b) === 'A' && G.state === 'play') { const k = baseSupply('Combustível'); radio(k > 0 ? 'Tanque de combustível destruído! Reabastecimento mais lento.' : 'TODO O COMBUSTÍVEL DA BASE FOI DESTRUÍDO! Os veículos não reabastecem mais.'); sfx('alarm', 1); }
-  if (b.name === 'Munição' && tmB(b) === 'A' && G.state === 'play') { radio('DEPÓSITO DE MUNIÇÃO DESTRUÍDO! Sem rearme na base.'); sfx('alarm', 1); }
+  if (b.name === 'Arsenal' && tmB(b) === 'A' && G.state === 'play') { radio('ARSENAL DESTRUÍDO! Sem rearme na base.'); sfx('alarm', 1); }
   explode(b.pos, b.name === 'Combustível' ? 4.5 : 3.2, { debris: true });
   const H = b.height;
   // a casca externa se desmancha em dezenas de folhas
@@ -7002,7 +7002,7 @@ function updatePlayer(dt) {
     const dpad = v.def.plane ? (onRunway(v.pos.x, v.pos.z) ? 0 : 99) : Math.hypot(v.pos.x - pad[0], v.pos.z - pad[1]);
     const still = v.def.plane ? (v.onGround && v.spd < 3) : v.cls === 'heli' ? (v.pos.y - heliGround(v) < 1.5 && Math.hypot(v.vel.x, v.vel.z) < 2) : Math.abs(v.speed) < 1;
     if (dpad < (v.cls === 'heli' ? 11 : 9) && still) {
-      const fuelK = baseSupply('Combustível'), ammoK = baseSupply('Munição');
+      const fuelK = baseSupply('Combustível'), ammoK = baseSupply('Arsenal');
       G.rearm = true;
       v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .08 * dt);
       const R0 = G.res || (resetResources(), G.res);
@@ -10005,7 +10005,7 @@ function cartLoad(cart, R, n) { // até 8 mísseis em 2 camadas de 4
   for (let i = 0; i < n; i++) { const m = mkMisVis(R.len, R.dia); m.position.set(((i % 4) - 1.5) * Math.max(.28, dia * 1.25), .72 + Math.floor(i / 4) * (dia + .04), 0); cart.add(m); cart.userData.mis.push(m); }
 }
 function armHome() {
-  const b = buildings.find(q => q.name === 'Munição' && q.alive && tmB(q) === 'A') || buildings.find(q => q.name === 'Munição') || buildings.find(q => q.name === 'Centro de comando');
+  const b = buildings.find(q => q.name === 'Arsenal' && q.alive && tmB(q) === 'A') || buildings.find(q => q.name === 'Arsenal') || buildings.find(q => q.name === 'Centro de comando');
   const p = b ? b.pos : new THREE.Vector3(0, 0, 0), d = Math.hypot(p.x, p.z) || 1, r = b ? b.radius + 4 : 0;
   return new THREE.Vector3(p.x - p.x / d * r, 0, p.z - p.z / d * r);
 }
