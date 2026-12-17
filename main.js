@@ -1499,8 +1499,8 @@ function destroyEnv(o, from, crush) {
   const k = S.particles;
   if (crush && o.type === 'tree') { // esmagada pela esteira: some inteira em lascas de madeira e folhas
     const at = V3(o.x, o.y + .6, o.z);
-    if (!o.bare) paperBurst(_d.set(o.x, o.y + o.h * .7, o.z), 14, leafHex(o), 1.8 * o.s, 1.6, 0);
-    paperBurst(at, 10, '#6a4a2c', 1.2, 2.2, 0);
+    if (!o.bare) paperBurst(_d.set(o.x, o.y + o.h * .7, o.z), 14, leafHex(o), 1.8 * o.s, 1.6, -1); // 17/12: esmagada não pega fogo
+    paperBurst(at, 10, '#6a4a2c', 1.2, 2.2, -1);
     for (let i = 0; i < 10 * k; i++) SMOKE.spawn(o.x + rand(-1, 1), o.y + rand(0, 2), o.z + rand(-1, 1), rand(-3, 3), rand(0, 3), rand(-3, 3), rand(.8, 1.6), .5, 2, .25, .22, .16, .3, .28, .22, .7, 1.2, 2);
     return;
   }
@@ -1516,7 +1516,7 @@ function destroyEnv(o, from, crush) {
     const log = mesh(new THREE.CylinderGeometry(.2 * o.s, .3 * o.s, o.h, 6), M.trunk); log.castShadow = true;
     const pivot = new THREE.Group(); pivot.position.set(o.x, o.y, o.z); log.position.y = o.h / 2; pivot.add(log);
     const crown = new THREE.Mesh(crownGeo(o.kind || 'round'), M.leafV); crown.scale.setScalar(o.s); crown.castShadow = true; crown.visible = !o.bare; pivot.add(crown);
-    if (!o.bare) paperBurst(_d.set(o.x, o.y + o.h, o.z), 8, leafHex(o), 1.5 * o.s, .8, .05);
+    if (!o.bare) paperBurst(_d.set(o.x, o.y + o.h, o.z), 8, leafHex(o), 1.5 * o.s, .8, G.envShot ? .05 : -1); // só pega fogo se foi tiro
     scene.add(pivot);
     const ax = from ? V3(from.z - o.z, 0, o.x - from.x).normalize().negate() : V3(1, 0, 0);
     if (ax.lengthSq() < .1) ax.set(1, 0, 0);
@@ -4834,7 +4834,7 @@ function spawnProjectile(o) {
   // em voo andavam com o último valor dele (muitas vezes uma posição: 300–600 m/s, para longe do alvo): Saqueador, Colosso, nave-matriz,
   // defensores das missões 10+ e robôs/torres da pista do MOBA quase nunca acertavam
   if (o.kind === 'missile') { p.light = grabLight(p, o.orb ? '#6ff2ff' : '#ffb070', 900); }
-  p.shine = shotShine(o); // estrela do tiro (desenhada junto com as outras em updateShotStars)
+  p.shine = shotShine(o); if (p.shine && o.owner !== 'e' && o.src !== 'lane' && G.shotV && (G.shotV.def.plane || G.shotV.kind === 'jet')) { p.shine.s *= .5; p.shine.min *= .5; } // 17/12: estrela do tiro do caça pela metade // estrela do tiro (desenhada junto com as outras em updateShotStars)
   projectiles.push(p); if (NET.on) netShot(p, o); return p;
 }
 function removeProjectile(p, i) { scene.remove(p.mesh); if (p.light && p.light.follow === p) { p.light.follow = null; p.light.t = 0; p.light.dur = .15; } p.light = null; projectiles.splice(i, 1); } // a luz do míssil apaga em 0,15 s no impacto (antes ficava ~99 s parada no ar); só mexe na luz se ela ainda for dele
@@ -4878,7 +4878,7 @@ function updateProjectiles(dt) {
         // espoleta de proximidade: explode ao passar perto (não precisa acertar em cheio)
         if (T && centerOf(T, _d).distanceTo(p.pos) < (T.radius || 3) + (pE ? 2.5 : T.def && T.def.air ? 4.5 : 6.5)) { p.prox = T; }
       } else p.vel.normalize();
-      terrainPullUp(p, sp, dt); // radar de terreno: nunca entra no morro
+      if (!p.reto) terrainPullUp(p, sp, dt); // radar de terreno: nunca entra no morro (o míssil reto do canhão vai reto onde se mira: acerta o inimigo logo à frente)
       p.vel.multiplyScalar(sp);
       _a.copy(p.vel).normalize();
       if (p.orb) { // bola de energia: rastro de faíscas ciano que somem rápido, sem fumaça; pulsa
@@ -4961,6 +4961,8 @@ function impact(p, at, ground = false) {
     const size = p.kind === 'bomb' ? 2.6 : p.kind === 'shell' ? 1.6 : p.kind === 'lob' ? 1.0 : 1.3;
     explode(at, p.orb ? 1.1 : size, { debris: p.kind === 'shell' || p.kind === 'bomb', tint: p.orb ? [1, 3.4, 4.2] : p.kind === 'lob' ? [.6, 4, 1.2] : null, dir });
     if (p.splash) splash(at, p.splash, p.dmg, p.owner);
+    if (p.reto && p.owner === 'p' && p.splash && player && player.alive && !player.net) { const d = player.pos.distanceTo(at), R = p.splash + player.radius; // 17/12: o próprio míssil fere o tanque se o alvo estiver colado
+      if (d < R) { damagePlayer(p.dmg * .45 * clamp(1 - d / R, .2, 1)); if (G.time - (G.selfT || -9) > 4) { G.selfT = G.time; radio('Fogo amigo: alvo perto demais, a explosão atingiu o tanque. Atire de mais longe.'); } } }
   }
 }
 function splash(at, r, dmg, owner) {
@@ -5157,7 +5159,7 @@ function explode(pos, size, opt = {}) {
       PFLOOR = -1e9;
     }
     addScorch(at.x, gh, at.z, gameSize * 3.2);
-    if (G.state === 'play') envQuery(at.x, at.z, gameSize * 3.5, o => destroyEnv(o, at));
+    if (G.state === 'play') { G.envShot = true; envQuery(at.x, at.z, gameSize * 3.5, o => destroyEnv(o, at)); G.envShot = false; }
   }
   PFLOOR = -1e9;
   if (opt.debris) {
@@ -5366,7 +5368,7 @@ function paperBurst(at, n, hex, spread = 2, power = 1, burnChance = .35) {
   n = Math.round(n * Math.max(.4, S.particles));
   for (let i = 0; i < n; i++) {
     if (sheets.length >= 260) { const o = sheets.shift(); scene.remove(o.m); }
-    const burnt = Math.random() < Math.max(burnChance, .55); // o que é destruído pega fogo
+    const burnt = burnChance >= 0 && Math.random() < Math.max(burnChance, .55); // o que é destruído pega fogo (burnChance < 0: nunca — árvore derrubada sem tiro)
     const m = new THREE.Mesh(SHEET_GEO, burnt ? EMBER_MAT : sheetMat(hex));
     m.position.set(at.x + rand(-spread, spread), at.y + rand(-spread * .5, spread * .8), at.z + rand(-spread, spread));
     const s = rand(.6, 2.4) * Math.min(1.8, .7 + power * .3); m.scale.set(s, s * rand(.4, 1), 1);
@@ -5661,7 +5663,7 @@ function hitEnv(o, d, from) {
     for (let k = 0; k < 4; k++) SMOKE.spawn(o.x, o.y + o.h * .5, o.z, rand(-2, 2), rand(1, 3), rand(-2, 2), rand(.6, 1.2), 1, 3, .45, .42, .38, .5, .48, .45, .5, 1, -1);
   }
   else if (o.prop && o.hp > 0 && o.objs && o.objs[0]) propWear(o, from);
-  if (o.hp <= 0) destroyEnv(o, from);
+  if (o.hp <= 0) { G.envShot = true; destroyEnv(o, from); G.envShot = false; } // destruída por tiro: a árvore pode pegar fogo
 }
 // objetos da base (caminhões, caixas, barricadas) se desmancham aos poucos, como papel: amassam, escurecem, perdem pedaços
 function propWear(o, from) {
@@ -7358,7 +7360,7 @@ function learnFromPlayer(v, dt) {
 }
 const _g2 = new THREE.Vector3();
 function supFire(v, wi, tgt) {
-  const w = v.def.weapons[wi];
+  const w = v.def.weapons[wi]; G.shotV = v;
   if (v.wOff && v.wOff[wi]) return;
   if (w.kind === 'nova' || w.kind === 'tractor') return; // o feixe é só do jogador (a IA soltava um tiro fantasma com velocidade NaN e um material novo por tiro)
   if (w.kind === 'blast' || w.kind === 'sonic') { mxAiHeavyFire(v, w, wi, tgt); return; } // Mamute da IA (antes não atirava)
@@ -9264,7 +9266,7 @@ function gunAssistTarget(from, speed, vel) {
   G.gunAssist = best; return best;
 }
 function fire(v, wi) {
-  const w = v.def.weapons[wi];
+  const w = v.def.weapons[wi]; G.shotV = v;
   if (G.bot && aiHold()) return;
   if (v.cool[wi] > 0) return;
   if (v.wOff && v.wOff[wi]) return; // arma destruída
@@ -9299,13 +9301,13 @@ function fire(v, wi) {
       let ap = mAim || G.aimPoint;
       if (_mlA.copy(ap).sub(from).dot(G.camDir) < 5) { ap = _mlA.copy(from).addScaledVector(G.camDir, 60); const gA = Math.max(heightAt(ap.x, ap.z), region.water) + 1.5; if (ap.y < gA) ap.y = gA; } // cruz atrás da boca: segue a câmera, mas nunca para dentro do chão // ponto da mira atrás ou colado na boca
       dir.copy(ap).sub(from).normalize();
-      mDirect = groundLaunch(from, ap, mTarget, dir);
+      mDirect = v.cls === 'tank' ? (dir.copy(ap).sub(from).normalize(), true) : groundLaunch(from, ap, mTarget, dir); // 17/12: o lança-mísseis do tanque sai sempre na direção da mira
       if (!mTarget && !mAim && G.aimPoint.y - heightAt(G.aimPoint.x, G.aimPoint.z) < 1.5 && _mlA.copy(G.aimPoint).sub(from).dot(G.camDir) >= 5) mAim = G.aimPoint.clone(); // mira no chão: o míssil desce ali
     }
   }
   let gTarget = null;
   if ((w.kind === 'bullet' || w.reto) && S.gunAssist > 0) {
-    gTarget = G.sel && G.sel.alive && !G.sel.dying && G.sel.pos.distanceTo(from) < 1000 && _e.copy(G.sel.pos).sub(camera.position).normalize().angleTo(G.camDir) < 30 * DEG ? G.sel : gunAssistTarget(from, w.speed, v.vel); // quadrado branco manda
+    gTarget = G.sel && G.sel.alive && !G.sel.dying && G.sel.pos.distanceTo(from) < 1000 && _e.copy(G.sel.pos).sub(camera.position).normalize().angleTo(G.camDir) < (w.reto ? Math.max(4, S.gunAssist * 1.5) : 30) * DEG ? G.sel : gunAssistTarget(from, w.speed, v.vel); // 17/12: míssil reto só corrige perto da cruz (não sai para cima atrás de outro alvo) // quadrado branco manda
     if (gTarget) { leadPoint(gTarget, from, w.speed, v.vel, _ga); dir.copy(_ga.sub(from).normalize()); }
   }
   if (w.kind === 'shell') { const dist = G.aimPoint.distanceTo(from), t = dist / w.speed; dir.y += .5 * 9.8 * t * t / Math.max(dist, 1); dir.normalize(); }
@@ -9419,6 +9421,33 @@ function computeAim(dt) {
   else { G.lock = null; G.lockP = 0; }
 }
 const camLook = V3();
+// a câmera atrás do veículo não atravessa prédios nem fica dentro deles: anda da cabeça do veículo até a posição desejada e para antes do 1º prédio
+function camBlock(pivot, desired) {
+  const n = 14; let last = 0;
+  for (let k = 1; k <= n; k++) { const f = k / n, x = lerp(pivot.x, desired.x, f), y = lerp(pivot.y, desired.y, f), z = lerp(pivot.z, desired.z, f);
+    let inside = false;
+    for (const b of buildings) { if (!b.alive || b.fade) continue; /* prédio que some (hangar): a câmera passa por ele */ const rr = b.radius * .95 + 1; if (Math.abs(b.pos.x - x) > rr || Math.abs(b.pos.z - z) > rr) continue;
+      if (Math.hypot(b.pos.x - x, b.pos.z - z) < rr && y < bY(b) + b.height * b.mesh.scale.y + 1) { inside = true; break; } }
+    if (inside) break; last = f; }
+  if (last < 1) { const f = Math.max(last, .18); desired.set(lerp(pivot.x, desired.x, f), lerp(pivot.y, desired.y, f) + (1 - f) * 2, lerp(pivot.z, desired.z, f)); }
+}
+// 17/12: prédios onde os veículos nascem (hangar, pátio): ficam transparentes quando a câmera está dentro ou atrás deles.
+// Os materiais são clonados no início da missão (antes de compilar os shaders): durante a fase só muda a opacidade.
+const FADE = { list: [] };
+function fadePrep() {
+  FADE.list = [];
+  for (const b of buildings) { b.fade = false;
+    if (!b.alive || tmB(b) !== 'A' || !vehicles.some(v => Math.hypot(v.pos.x - b.pos.x, v.pos.z - b.pos.z) < b.radius * 1.45 + 30)) continue; // perto das vagas: a câmera (13–26 m atrás) pode passar por ele
+    const map = new Map(); b.mesh.traverse(o => { if (!o.isMesh || !o.material || Array.isArray(o.material)) return; let c = map.get(o.material); if (!c) { c = cloneMat(o.material); c.transparent = true; c.opacity = 1; map.set(o.material, c); } o.material = c; });
+    b.fade = true; FADE.list.push({ b, mats: [...map.values()], a: 1 }); }
+}
+function fadeStep(pivot, dt) {
+  for (const F of FADE.list) { const b = F.b; let hit = false;
+    if (b.alive) { const top = bY(b) + b.height * b.mesh.scale.y + 2, rr = b.radius * 1.45 + 1.5; // prédio retangular: os cantos passam do raio
+      for (let k = 0; k <= 8 && !hit; k++) { const f = k / 8, x = lerp(pivot.x, camera.position.x, f), y = lerp(pivot.y, camera.position.y, f), z = lerp(pivot.z, camera.position.z, f); if (y < top && Math.hypot(b.pos.x - x, b.pos.z - z) < rr) hit = true; } }
+    const want = hit ? .2 : 1; if (Math.abs(F.a - want) < .01) continue;
+    F.a += (want - F.a) * Math.min(1, 8 * dt); for (const m of F.mats) { m.opacity = F.a; m.depthWrite = F.a > .95; } }
+}
 function updateCamera(dt) {
   const v = player;
   if (!v) return;
@@ -9440,6 +9469,7 @@ function updateCamera(dt) {
   } else {
     const flat = _d.set(Math.sin(v.aimYaw), 0, Math.cos(v.aimYaw)); const pz = clamp(v.aimPitch, -.6, .35);
     desired = _c.copy(pivot).addScaledVector(flat, -c.dist * Math.cos(pz)); desired.y += c.height - Math.sin(pz) * c.dist * .8;
+    camBlock(pivot, desired); // 17/12: não entra em prédio (encurta até antes da parede)
     const k = v.cls === 'turret' || !G.camInit ? 1 : 1 - Math.exp(-14 * dt);
     camera.position.lerp(desired, k);
   }
@@ -9449,6 +9479,7 @@ function updateCamera(dt) {
   if (v.cls === 'heli') camLook.copy(camera.position).addScaledVector(dir, 200); // olha exatamente na direção da mira
   else { camLook.copy(pivot).addScaledVector(dir, 220); camLook.y += c.height * .6; }
   camera.lookAt(camLook);
+  fadeStep(pivot, dt || 0);
   camera.getWorldDirection(G.camDir);
   // modo cursor: a mira é o raio da câmera que passa pelo cursor
   if (cursorMode() && !document.pointerLockElement && mouse.inside) { camera.updateMatrixWorld(); cursorNdc(_n2); _g.set(_n2.x, _n2.y, .5).unproject(camera).sub(camera.position).normalize(); G.camDir.copy(_g); }
@@ -9736,6 +9767,7 @@ function startMission(m, arcadeVeh) {
   if (m.arcade) G.arcadeVeh = arcadeVeh;
   if (NET.on) netVehicles();
   if (LANE.on) mobaFormation();
+  fadePrep(); // hangar/pátio onde os veículos nascem fica transparente atrás da câmera
   player = vehicles[NET.on ? NET.me : 0]; G.shake = 0;
   buildFlares();
   setupCorridors(m.arcade ? { dirs: 3 } : m); clearSightlines(); G.vehPanel = false; setTimeout(() => { renderVehPanel(); renderAiPanel(); if (AIM.on) setAiMode(true); }, 0);
