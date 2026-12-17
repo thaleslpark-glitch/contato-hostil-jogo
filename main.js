@@ -3421,10 +3421,11 @@ function drawResources() {
 }
 // 17/12: barra de recursos no topo da tela (estilo jogo de estratégia): ícone, nome e quantidade
 function drawTopRes() {
-  let el = $('topRes'); if (!el) { const o = $('obj'); if (!o) return; el = document.createElement('div'); el.id = 'topRes'; o.parentNode.appendChild(el); el.onclick = e => { const s = e.target.closest('[data-res]'); if (s) prioUp(s.dataset.res); }; }
+  let el = $('topRes'); if (!el) { const o = $('obj'); if (!o) return; el = document.createElement('div'); el.id = 'topRes'; o.parentNode.appendChild(el); el.onclick = e => { if (e.target.closest('[data-disco]')) return discoModo(); const s = e.target.closest('[data-res]'); if (s) prioUp(s.dataset.res); }; }
   const ic = { minerio: '⛏', energia: '⚡', municao: '🎯', combustivel: '⛽' }, nm = { minerio: 'Minério', energia: 'Energia', municao: 'Munição', combustivel: 'Combustível' };
-  const pr = vehicles.some(v => v.kind === 'saucer') && CARGO.items.some(o => o.supplyBox);
+  const pr = vehicles.some(v => v.kind === 'saucer') && CARGO.items.some(o => o.supplyBox), dm = vehicles.some(v => v.kind === 'saucer' && v !== player);
   el.innerHTML = Object.keys(ic).map(k => { const v = Math.floor(G.res[k] || 0), low = k !== 'minerio' && v < 30, cap = resCap(k); return '<span data-res="' + k + '"' + (low ? ' class="low"' : '') + ' title="Clique: o disco coleta este primeiro">' + (pr ? '<em>' + (SUP_PRIO.indexOf(k) + 1) + 'º</em>' : '') + '<i>' + ic[k] + '</i><small>' + nm[k] + '</small><b>' + v + (cap < Infinity ? '<small>/' + cap + '</small>' : '') + '</b></span>'; }).join('')
+    + (dm ? '<span data-disco="1" title="K: troca o modo do disco"><i>🛸</i><small>Disco</small><b>' + DISCO_MODOS[G.discoModo || 'coleta'] + ' <small>(K)</small></b></span>' : '')
     + (G.mission && G.mission.arcade ? '<span><small>No mapa: ' + Object.entries(ARC.left).map(([k, n]) => ic[k] + ' ' + n).join(' ') + '</small></span>' : '')
     + '<span><i>🪖</i><small>Exército</small><b>' + armyCount().ativos + '</b></span>';
   el.style.display = G.state === 'play' ? 'flex' : 'none';
@@ -3452,14 +3453,14 @@ const VEH = {
               { name: 'Mísseis SAM', rate: 1.4, speed: 170, dmg: 160, splash: 9, ammo: 8, reload: 3.2, kind: 'missile' }] },
   tank: { name: 'Tanque Jaguar', mass: 55000, armor: .5, hp: 560, radius: 4.6, cam: { dist: 15, height: 5, pivot: 3 },
     weapons: [{ name: 'Míssil reto (canhão)', rate: 1.1, speed: 320, dmg: 210, splash: 12, kind: 'missile', reto: true }, // 17/12: sem metralhadora; reto, mais forte, só com a mira automática
-              { name: 'Míssil perseguidor (lança-mísseis do teto)', rate: .9, speed: 210, dmg: 150, splash: 11, ammo: 6, reload: 2.6, kind: 'missile', fromBarrel: true }] },
+              { name: 'Míssil perseguidor (lança-mísseis do teto)', rate: .9, speed: 210, dmg: 150, splash: 11, ammo: 4, reload: 2.6, kind: 'missile', fromBarrel: true }] },
   heavy: { name: 'Tanque Pesado Mamute', cls: 'tank', mass: 95000, armor: .32, hp: 1150, radius: 5.4, cam: { dist: 18, height: 6, pivot: 3.4 },
     tune: { fwd: 15, back: 7, hullRate: 38 * DEG, hullRateClassic: 32 * DEG, turretRate: 42 * DEG, cannonRate: 30 * DEG, rwsRate: 120 * DEG },
     weapons: [{ name: 'Canhão de impacto (explode na mira)', rate: .45, dmg: 260, splash: 36, blastR: 36, range: 3200, spread: .175, aimCone: 14, selCone: 40, kind: 'blast' },
               { name: 'Onda sônica', rate: .75, speed: 130, dmg: 190, splash: 28, ammo: 6, reload: 3, range: 3200, aimCone: 14, selCone: 40, kind: 'sonic' }] }, // mira do Mamute (13/12): o dobro de cone e de alcance — o mais destrutivo com pouco esforço
   heli: { name: 'Helicóptero Harpia', mass: 7000, hp: 364, rotorTough: 1.3, radius: 5, cam: { dist: 19, height: 5, pivot: 1 }, // 30% mais resistente (casco 280→364 e hélice) — continua frágil
     weapons: [{ name: 'Canhão 30mm', rate: 11, speed: 480, dmg: 11, spread: .9, kind: 'bullet' },
-              { name: 'Foguetes perseguidores', rate: 3, speed: 200, dmg: 105, splash: 9, ammo: 16, reload: 2.2, kind: 'missile', seek: true }] },
+              { name: 'Mísseis Hellfire', rate: 3, speed: 200, dmg: 105, splash: 9, ammo: 16, reload: 2.2, kind: 'missile', seek: true }] },
   aadrone: { name: 'Torre Antidrone Guará', cls: 'turret', mass: Infinity, hp: 600, radius: 4.2, cam: { dist: 13, height: 6.5, pivot: 4 },
     weapons: [{ name: 'Canhão 30mm (estilhaço)', rate: 10, speed: 600, dmg: 9, splash: 2.5, spread: .45, kind: 'bullet' },
               { name: 'Mini-interceptores', rate: 5, speed: 240, dmg: 45, splash: 4, ammo: 24, reload: .9, kind: 'missile', seek: true, turn: 9 }] },
@@ -6050,6 +6051,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Tab') { toggleVehPanel(); e.preventDefault(); }
   if (e.code === 'KeyL') { S.searchlight = !S.searchlight; applyGfx(); refreshGui(); }
   if (e.code === 'KeyP') { if (G.paused) resumeGame(); else pauseGame(); }
+  if (e.code === 'KeyK' && G.state === 'play' && vehicles.some(w => w.kind === 'saucer' && w !== player)) discoModo();
   if (e.code === 'KeyZ') cycleZoom(1);
   if (e.code === 'KeyQ' && player && player.cls === 'tank') {
     const t = G.autoAim ? null : (G.aimEnemy || G.lock || G.leadT);
@@ -6971,7 +6973,7 @@ function updatePlayer(dt) {
   for (let i = 0; i < v.cool.length; i++) { // todas as armas (a 3ª, a onda de choque do Disco, ficava travada depois do 1º uso)
     v.cool[i] -= dt * (v.rapid > 0 ? 2 : 1);
     const w = v.def.weapons[i];
-    if (w.ammo !== undefined && v.ammo[i] < w.ammo) { v.reloadT[i] += dt; if (v.reloadT[i] >= w.reload) { v.reloadT[i] = 0; v.ammo[i]++; } }
+    if (w.ammo !== undefined && v.ammo[i] < w.ammo && !rackLim(v, i)) { v.reloadT[i] += dt; if (v.reloadT[i] >= w.reload) { v.reloadT[i] = 0; v.ammo[i]++; } }
   }
   if (v.rapid > 0) v.rapid -= dt;
   // superaquecimento do canhão da torreta: 6 s de tiro contínuo → 2 s esfriando
@@ -7004,7 +7006,7 @@ function updatePlayer(dt) {
       G.rearm = true;
       v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .08 * dt);
       const R0 = G.res || (resetResources(), G.res);
-      if (ammoK > 0 && R0.municao > 0 && R0.energia > 0) v.def.weapons.forEach((w, i) => { if (w.ammo !== undefined && v.ammo[i] < w.ammo) { v.reloadT[i] += dt * 4 * ammoK; R0.municao = Math.max(0, R0.municao - 3 * dt); } });
+      if (ammoK > 0 && R0.municao > 0 && R0.energia > 0) v.def.weapons.forEach((w, i) => { if (w.ammo !== undefined && v.ammo[i] < w.ammo && !rackLim(v, i)) { v.reloadT[i] += dt * 4 * ammoK; R0.municao = Math.max(0, R0.municao - 3 * dt); } });
       if (fuelK > 0 && R0.combustivel > 0 && v.fuel !== undefined && v.fuel < 1) { const add = Math.min(1 - v.fuel, dt * .12 * fuelK); v.fuel += add; R0.combustivel = Math.max(0, R0.combustivel - add * 60); G.refuel = true; }
       G.supplyK = [R0.combustivel > 0 ? fuelK : 0, R0.municao > 0 ? ammoK : 0];
     }
@@ -7097,7 +7099,7 @@ function shotHitsBase(a, b) {
 function supplyScatter() {
   if (!CARGO.zones.some(q => q.name === 'base')) mxBaseRing(rand(0, TAU), 26);
   let n = 0;
-  for (let k = 0; k < 80 && n < 6; k++) { const a = rand(0, TAU), d = rand(260, 720), x = Math.cos(a) * d, z = Math.sin(a) * d;
+  for (let k = 0; k < 120 && n < 8; k++) { const a = rand(0, TAU), d = rand(260, 720), x = Math.cos(a) * d, z = Math.sin(a) * d;
     if (heightAt(x, z) < region.water + 1.5 || buildings.some(b => Math.hypot(b.pos.x - x, b.pos.z - z) < b.radius + 20) || CARGO.items.some(o => Math.hypot(o.x - x, o.z - z) < 90)) continue;
     const res = ['municao', 'energia', 'combustivel', 'minerio'][n % 4];
     addCargo('suprimento', x, z, { supplyBox: true, res, amt: 500, reforcado: true }); n++; }
@@ -7129,6 +7131,16 @@ function arcSupplyStep(dt) {
 // ordem de coleta do disco da IA (clique no recurso na barra do topo para pôr em 1º)
 const SUP_PRIO = store.get('ch_prio', ['municao', 'energia', 'combustivel', 'minerio']);
 function prioUp(k) { const i = SUP_PRIO.indexOf(k); if (i > 0) { SUP_PRIO.splice(i, 1); SUP_PRIO.unshift(k); store.set('ch_prio', SUP_PRIO); radio('Disco de apoio: coletar ' + RES_INFO[k].nome + ' primeiro.'); drawTopRes(); } }
+// 17/12: modo do disco da IA — coleta (padrão: busca todas as caixas o mais rápido possível), ataque (caça inimigos) e defesa (fica sobre a base)
+const DISCO_MODOS = { coleta: 'Coleta', ataque: 'Ataque', defesa: 'Defesa' };
+function discoModo(m) { const ks = Object.keys(DISCO_MODOS); G.discoModo = m || ks[(ks.indexOf(G.discoModo || 'coleta') + 1) % ks.length];
+  radio('Disco de apoio em modo ' + DISCO_MODOS[G.discoModo].toUpperCase() + (G.discoModo === 'coleta' ? ': recolhendo os recursos do mapa.' : G.discoModo === 'ataque' ? ': caçando inimigos.' : ': protegendo a base.')); drawTopRes(); }
+function saucerHome(v, s, dt) { // defesa: sem inimigo perto da base, volta e paira sobre ela
+  if (s.tgt && s.tgt.alive && Math.hypot(s.tgt.pos.x, s.tgt.pos.z) < 450) return false;
+  const d = Math.hypot(v.pos.x, v.pos.z); if (d < 140) return false;
+  const gy = Math.max(heightAt(v.pos.x, v.pos.z), region.water), sp = Math.min(40, d * .5), k = Math.min(1, 3 * dt);
+  v.vel.x += (-v.pos.x / d * sp - v.vel.x) * k; v.vel.z += (-v.pos.z / d * sp - v.vel.z) * k; v.vel.y = clamp((gy + 50 - v.pos.y) * 1.5, -15, 15); v.pos.addScaledVector(v.vel, dt); return true;
+}
 function saucerFetch(v, s, dt) {
   const L = v.load || (v.load = []), zone = CARGO.zones.find(q => q.name === 'base'); if (!zone) return false;
   const carry = L.find(o => o.supplyBox); let goal = zone;
@@ -7136,7 +7148,7 @@ function saucerFetch(v, s, dt) {
     if (!s.box) { let bd = 1e9; for (const o of CARGO.items) { if (!o.supplyBox || !o.alive || o.carried || o.falling || cargoZoneAt(o.x, o.z) || vehicles.some(w => w !== v && w.sup && w.sup.box === o)) continue; const pi = SUP_PRIO.indexOf(o.res), d = Math.hypot(o.x - v.pos.x, o.z - v.pos.z) + (pi < 0 ? 4 : pi) * 900; /* prioridade pesa mais que a distância */ if (d < bd) { bd = d; s.box = o; } } }
     if (!s.box) return false; goal = s.box; }
   const dx = goal.x - v.pos.x, dz = goal.z - v.pos.z, d = Math.hypot(dx, dz) || 1, gy = Math.max(heightAt(v.pos.x, v.pos.z), region.water);
-  const alt = d > 60 ? 45 : carry ? 12 : 16, sp = Math.min(38, d * 1.6 + 8), k = Math.min(1, 3 * dt);
+  const alt = d > 60 ? 45 : carry ? 12 : 16, sp = Math.min(48, d * 1.6 + 8), k = Math.min(1, 3 * dt);
   v.vel.x += (dx / d * sp - v.vel.x) * k; v.vel.z += (dz / d * sp - v.vel.z) * k; v.vel.y = clamp((gy + alt - v.pos.y) * 1.5, -15, 15);
   v.pos.addScaledVector(v.vel, dt);
   if (!carry && d < 10 && v.pos.y - gy < 26) { cargoGrab(goal, v); s.box = null; if (!G.supTip) { G.supTip = true; radio('Disco de apoio recolhendo caixas de suprimento para a base.'); } }
@@ -7160,16 +7172,26 @@ function planeFly(v, wYaw, wPitch, thr, side, dt) {
     if (!rw && v.spd > 30) { v.spd *= 1 - 2 * dt; if (v === player && !G.rwTip) { G.rwTip = true; showHint('Fora da pista o caça não decola: volte para o asfalto.'); } }
     v.vel.set(Math.sin(v.yaw) * v.spd, 0, Math.cos(v.yaw) * v.spd);
   } else {
-    v.thrT = clamp((v.thrT || 110) + thr * 40 * dt, 70, 140);
+    // 17/12: pouso assistido — jogador segurando S perto da pista: alinha com o eixo, reduz e desce em rampa até tocar
+    const agl0 = v.pos.y - gy, app = v === player && thr < 0 && RW.on && Math.abs(v.pos.z - RW.z) < 180 && v.pos.x > RW.x0 - 600 && v.pos.x < RW.x1 + 300 && agl0 < 120;
+    G.appOn = app && v === player; if (app) { const dir = Math.sign(v.vel.x) || 1; wYaw = Math.atan2(dir * 140, RW.z - v.pos.z); side = 0;
+      // rampa de 4° até o ponto de toque (40 m depois da cabeceira), medida pela altura da pista
+      const tx = dir > 0 ? RW.x0 + 40 : RW.x1 - 40, dist = (tx - v.pos.x) * dir, hR = heightAt(tx, RW.z), h = v.pos.y - 1.75 - hR;
+      let hWant = dist > 0 ? dist * .07 + 1 : 0; // relevo antes da cabeceira: folga de 12 m sobre o que vem nos próximos 3 s
+      for (let k = 20; k < Math.min(dist, v.spd * 3); k += 20) hWant = Math.max(hWant, heightAt(v.pos.x + dir * k, v.pos.z) - hR + 12);
+      const vyWant = clamp((hWant - h) * 1.2 - (dist > 0 ? Math.max(v.spd, 40) * .07 : 1.5), -16, 4);
+      wPitch = Math.asin(clamp(vyWant / Math.max(v.spd, 40), -.32, .15)); v.thrT = dist > 250 ? 62 : 52;
+      if (!G.appTip) { G.appTip = true; radio('Pouso assistido: alinhando com a pista. Segure S até parar para rearmar.'); } }
+    else v.thrT = clamp((v.thrT || 110) + thr * 40 * dt, 70, 140);
     v.spd += (v.thrT - v.spd) * Math.min(1, .8 * dt) - Math.sin(v.pitch) * 12 * dt;
-    v.spd = clamp(v.spd, 55, 160);
+    v.spd = clamp(v.spd, app ? 48 : 55, 160);
     const yr = (55 + Math.abs(side) * 30) * DEG * (easy() ? 1.2 : 1), pr = 45 * DEG;
     let dy = clamp(angDiff(wYaw, v.yaw) * 2.2, -1, 1) * yr + side * 30 * DEG;
     const agl = v.pos.y - gy, low = agl < 14 && !rw;
-    let wp = clamp(wPitch, -60 * DEG, 60 * DEG); if (low) wp = Math.max(wp, 12 * DEG); // puxa sozinho perto do chão
+    let wp = clamp(wPitch, -60 * DEG, 60 * DEG); if (low && !app) wp = Math.max(wp, 12 * DEG); // puxa sozinho perto do chão
     // olha o relevo 2,5 s à frente: se a rota fura o chão (+25 m de folga), puxa o nariz; teto de 700 m acima do chão
     const ahead = Math.max(heightAt(v.pos.x + v.vel.x * 2.5, v.pos.z + v.vel.z * 2.5), region.water), ahead2 = Math.max(heightAt(v.pos.x + v.vel.x * 1.2, v.pos.z + v.vel.z * 1.2), region.water);
-    if (!rw || v.spd > 100) { const yA = v.pos.y + v.vel.y * 2.5, yB = v.pos.y + v.vel.y * 1.2; if (yA < ahead + 25 || yB < ahead2 + 18) { wp = Math.max(wp, 18 * DEG); v.pullUp = true; } else v.pullUp = false; }
+    if (!app && (!rw || v.spd > 100)) { const yA = v.pos.y + v.vel.y * 2.5, yB = v.pos.y + v.vel.y * 1.2; if (yA < ahead + 25 || yB < ahead2 + 18) { wp = Math.max(wp, 18 * DEG); v.pullUp = true; } else v.pullUp = false; }
     if (agl > 700) wp = Math.min(wp, 0);
     v.yaw += clamp(dy, -yr - 30 * DEG, yr + 30 * DEG) * dt;
     v.pitch += clamp((wp - v.pitch) * 2.5, -pr, pr) * dt;
@@ -7179,7 +7201,7 @@ function planeFly(v, wYaw, wPitch, thr, side, dt) {
     v.pos.addScaledVector(v.vel, dt);
     const g2 = Math.max(heightAt(v.pos.x, v.pos.z), region.water);
     if (v.pos.y < g2 + 1.75) {
-      if (onRunway(v.pos.x, v.pos.z) && v.spd < 95 && v.pitch > -12 * DEG) { v.onGround = true; v.pos.y = g2 + 1.75; v.pitch = 0; v.spd = Math.min(v.spd, 70); if (v === player) radio('Pouso na pista. Pare para rearmar.'); }
+      if (onRunway(v.pos.x, v.pos.z) && v.spd < 95 && (v.pitch > -12 * DEG || (v === player && G.appOn))) { v.onGround = true; v.pos.y = g2 + 1.75; v.pitch = 0; v.spd = Math.min(v.spd, 70); if (v === player) radio('Pouso na pista. Pare para rearmar.'); }
       else { v.pos.y = g2 + 3; v.pitch = 18 * DEG; if (v === player) { radio('O caça raspou no chão!'); sfx('alarm', .5); G.shake = Math.max(G.shake || 0, .8); } hurtVehicle(v, v.maxHp * .35 / (v.def.armor ?? 1)); }
     }
   }
@@ -7223,7 +7245,7 @@ function supportStep(v, dt) {
   const s = v.sup || (v.sup = { skill: AIM.on ? .4 + AIM.target * 1.6 : clamp(playerLevel(v.kind) * (.5 + DIFF.ally) + DIFF.ally * .6, .25, 2), tgt: null, re: 0, err: V3(), errT: 0, burst: 0, rest: 0, mT: 2, adj: 0 });
   const eff = G.mission && G.mission.remote ? (v.cls === 'turret' ? 1.1 : .9) : (AI_EFF[v.kind] || 1);
   if (v.def.plane) { planeAi(v, s, dt); return; } // caça da IA: passadas de ataque
-  if (v.kind === 'saucer' && saucerFetch(v, s, dt)) return; // prioridade do disco da IA: suprimentos para a base
+  if (v.kind === 'saucer') { const md = G.discoModo || 'coleta'; if (md === 'coleta' && saucerFetch(v, s, dt)) return; if (md === 'defesa' && saucerHome(v, s, dt)) return; } // 17/12: modos do disco (K)
   if (v.cls === 'heli') heliEvade(v, s, dt);
   if (v.cls === 'tank') tankGuard(v, s, dt);
   // controle de participação: mira em 40% dos abates
@@ -7247,7 +7269,7 @@ function supportStep(v, dt) {
       if (e !== s.tgt && shotHitsBase(gp, e.pos)) continue; // inimigo atrás/dentro da base: a linha de tiro atingiria os prédios
       // ameaça: drone mergulhando > perto da base > bombardeiro > resto
       // foco na DEFESA DA BASE: pesa mais quão perto o inimigo está da base do que quão perto está do próprio apoio
-      const dBase = Math.hypot(e.pos.x, e.pos.z);
+      const dBase = Math.hypot(e.pos.x, e.pos.z); if (v.kind === 'saucer' && G.discoModo === 'defesa' && dBase > 450) continue; // defesa: só quem chega perto da base
       let sc = .4 * d / R0 + .6 * Math.min(1.6, dBase / 700); if (e.kind === 'drone' && e.diving) sc -= 1; if (e.kind === 'bomber') sc -= .3; if (e === s.tgt) sc -= .15;
       if (dBase < 250) sc -= .8 * (1 - dBase / 250) + .3; // DEFESA DA BASE primeiro: quem está chegando nos prédios
       if (objT) { if (bossFloor(e)) continue; sc += shieldOn() ? .6 : -.2; } // matriz com escudo: primeiro a escolta
@@ -7260,7 +7282,7 @@ function supportStep(v, dt) {
   const e = s.tgt;
   v.heat = v.heat || 0; v.overT = v.overT || 0;
   if (v.overT > 0) { v.overT -= dt; if (v.overT <= 0) v.heat = 0; }
-  for (let i = 0; i < v.cool.length; i++) { v.cool[i] -= dt; const w = v.def.weapons[i]; if (w.ammo !== undefined && v.ammo[i] < w.ammo) { v.reloadT[i] += dt; if (v.reloadT[i] >= w.reload) { v.reloadT[i] = 0; v.ammo[i]++; } } }
+  for (let i = 0; i < v.cool.length; i++) { v.cool[i] -= dt; const w = v.def.weapons[i]; if (w.ammo !== undefined && v.ammo[i] < w.ammo && !rackLim(v, i)) { v.reloadT[i] += dt; if (v.reloadT[i] >= w.reload) { v.reloadT[i] = 0; v.ammo[i]++; } } }
   if (v.maint !== undefined && v.cls === 'turret') { // torre em manutenção: gira para a posição do técnico e não atira
     v.turYaw = followAngle(v.turYaw ?? v.aimYaw, v.maint, 10, AA.yawRate, 0, dt); v.gunPitch = (v.gunPitch || 0) * Math.max(0, 1 - 4 * dt);
     v.m.yaw.rotation.y = v.turYaw; v.m.pitch.rotation.x = -v.gunPitch; return; }
@@ -9493,6 +9515,7 @@ function fadeStep(pivot, dt) {
 function updateCamera(dt) {
   const v = player;
   if (!v) return;
+  if (armCam(dt)) return;
   const c = v.def.cam;
   const dir = dirFrom(v.aimYaw, v.aimPitch, _a);
   const pivot = _b.copy(v.pos); pivot.y += c.pivot;
@@ -9777,7 +9800,7 @@ const MOBA_FORT = { id: 'moba5', cat: 'moba', title: 'MOBA · Fortaleza 3 contra
   hints: [{ t: 3, txt: 'Fortaleza: vocês são 3 atacando 2. A defesa tem 3 torres por pista e fabrica veículos em dobro. Vocês têm 12 minutos para derrubar a base dela.' }] };
 // 3 bases, uma pista por base, encontro no meio (modo para 3 pessoas; vagas vazias são robôs)
 // 17/12: da missão 10 em diante a base tem pista de voo e 3 caças Gavião (1 na tecla, 2 de ala da IA)
-for (const m of MISSIONS) if (/^t(1\d|2[0-2])$/.test(m.id)) { m.runway = true; if (m.trials) continue;
+for (const m of MISSIONS) if (/^t(1\d|2[0-2])$/.test(m.id)) { m.runway = true; if (m.vehicles && !m.vehicles.includes('saucer')) m.vehicles.push('saucer'); /* 17/12: disco em todas da 10 em diante */ if (m.trials) continue;
   if (m.id === 't22') m.vehicles = m.vehicles.map(k => k === 'jet' ? 'gaviao' : k); else if (!m.vehicles.includes('gaviao') && m.vehicles.length < 10) m.vehicles.push('gaviao');
   const n = m.vehicles.indexOf('gaviao') + 1; if (n) { const tx = ' Caça Gavião = ' + (n % 10) + ' (decola pela pista ao norte; mais 2 caças de ala da IA).'; if (m.papeis !== undefined) m.papeis += tx; else m.brief += tx; } }
 const MOBA_TRI = { id: 'moba3', cat: 'moba', title: 'MOBA · 3 bases', moba: true, hub: true, teams: 3, pil: { B: 2, C: 2 }, remote: true, preset: 'Noite Ossari (retrô)',
@@ -9833,6 +9856,7 @@ function startMission(m, arcadeVeh) {
   resetResources(); loadCampRes(); G.tech = {}; if (TECH.el) { TECH.open = false; TECH.el.style.display = 'none'; } hideBanner(); clearRepairs(); G.crashFail = null; G.rotorMsgT = 0; G.techs = 1; G.supOn = {}; G.failReason = ''; G.bossFloorMsg = false; G.coverBase = undefined; G.waveRot = 0; G.wavePincer = false; G.waveGround = undefined; // começa com 1 técnico
   RESC.on = false;
   try { mxSetup(m); } catch (err) { console.error('[missões] mxSetup', err); }
+  try { armSetup(); } catch (err) { console.error('[armeiros] montagem', err); }
   try { if (m.arcade) arcSupplyInit(); else if (!m.moba && (m.vehicles || []).includes('saucer')) supplyScatter(); } catch (err) { console.error('[missões] suprimentos', err); }
   try { coopSetup(m); } catch (err) { console.error('[cooperativa] coopSetup', err); }
   try { lwSetup(m); } catch (err) { console.error('[MOBA] lwSetup', err); LW.on = false; }
@@ -9849,6 +9873,256 @@ function startMission(m, arcadeVeh) {
 // congelava o jogo ~1 s quando a onda chegava (medido na t5: 1,1 s na matriz e 0,9 s na 2ª onda).
 const WARM_GEO = new THREE.BoxGeometry(1, 1, 1);
 function warmObj(mat) { return mat.isSpriteMaterial ? new THREE.Sprite(mat) : mat.isPointsMaterial ? new THREE.Points(WARM_GEO, mat) : mat.isLineBasicMaterial ? new THREE.Line(WARM_GEO, mat) : new THREE.Mesh(WARM_GEO, mat); }
+// ---------- 17/12: ARMEIROS — mísseis reais, suportes visíveis e operários que recarregam míssil por míssil
+// Números da pesquisa (~/Claude/pesquisas/cargas-armas-reais.md):
+//   Helicóptero (como o Apache): 4 lançadores de 4 trilhos = 16 mísseis tipo Hellfire (1,63 m, 18 cm, ~45 kg)
+//   Caça (como o F-16): 6 mísseis ar-ar tipo AIM-9 (2,85 m, 13 cm, ~85 kg): 2 nas pontas das asas e 4 em pilones
+//   Torreta AA (como o Avenger): 2 casulos de 4 = 8 mísseis tipo Stinger (1,52 m)
+//   Lança-mísseis do tanque: 4 tubos (míssil anticarro em tubo, ~1,2 m, ~23 kg)
+// Na realidade o míssil vai até o veículo num carrinho de munição e uma equipe de 2–3 armeiros põe um por um.
+// Da missão 10 em diante (e no Arcade) os mísseis do veículo que o jogador pilota NÃO se regeneram:
+// só voltam pelas mãos dos operários, com o veículo parado no ponto de serviço (caça: parado na pista).
+const MIS_MAT = { body: new THREE.MeshStandardMaterial({ color: '#c9c7b4', roughness: .55, metalness: .2 }), tip: new THREE.MeshStandardMaterial({ color: '#3b4036', roughness: .45, metalness: .3 }),
+  band: new THREE.MeshStandardMaterial({ color: '#d8b21e', roughness: .6 }), rail: new THREE.MeshStandardMaterial({ color: '#2c302b', roughness: .7, metalness: .35 }) };
+function mkMisVis(len, dia) {
+  const g = new THREE.Group(), r = dia / 2;
+  const b = cyl(r, r, len * .8, 10, MIS_MAT.body, 0, 0, -len * .06); b.rotation.x = Math.PI / 2; g.add(b);
+  const n = mesh(new THREE.ConeGeometry(r, len * .16, 10), MIS_MAT.tip, 0, 0, len * .42); n.rotation.x = Math.PI / 2; g.add(n);
+  const bd = cyl(r * 1.03, r * 1.03, len * .05, 10, MIS_MAT.band, 0, 0, len * .22); bd.rotation.x = Math.PI / 2; g.add(bd); // faixa amarela: ogiva explosiva
+  for (let k = 0; k < 4; k++) { const pv = new THREE.Group(); pv.rotation.z = k * Math.PI / 2 + Math.PI / 4; pv.add(box(.012, dia * .9, len * .13, MIS_MAT.tip, 0, r + dia * .4, -len * .4)); g.add(pv);
+    const pc = new THREE.Group(); pc.rotation.z = k * Math.PI / 2 + Math.PI / 4; pc.add(box(.01, dia * .55, len * .07, MIS_MAT.tip, 0, r + dia * .22, len * .2)); g.add(pc); } // aletas de trás e canards
+  return g;
+}
+const RACKS = {
+  heli: { wi: 1, len: 1.63, dia: .178, kg: 45, nome: 'Hellfire', deck: 0, build(v, add) {
+    const b = v.m.body; b.traverse(o => { if (o.isMesh && o.geometry && o.geometry.type === 'CapsuleGeometry' && Math.abs(Math.abs(o.position.x) - 2.4) < .05 && o.position.y < 0) o.visible = false; }); // casulos de foguete antigos
+    for (const s of [-1, 1]) { b.add(rbox(2.3, .16, 1.2, .06, M.camo, s * 2.45, -.1, .35)); // asa curta
+      for (const x of [1.95, 3.1]) { b.add(box(.12, .32, .55, MIS_MAT.rail, s * x, -.32, .35), box(.46, .08, 1.7, MIS_MAT.rail, s * x, -.5, .45)); // pilone + trilho do lançador
+        for (const [dx, dy] of [[-.13, -.66], [.13, -.66], [-.13, -.92], [.13, -.92]]) add(b, s * x + dx, dy, .45); } } } },
+  gaviao: { wi: 1, len: 2.85, dia: .127, kg: 85, nome: 'ar-ar', deck: 0, build(v, add) {
+    const b = v.m.body;
+    for (const s of [-1, 1]) { b.add(box(.1, .06, 2.2, MIS_MAT.rail, s * 6.0, -.1, -3.2)); add(b, s * 6.0, -.2, -3.0); // ponta da asa
+      for (const [x, z] of [[4.3, -2.5], [2.6, -1.6]]) { b.add(box(.1, .3, 1.1, MIS_MAT.rail, s * x, -.38, z), box(.12, .06, 1.9, MIS_MAT.rail, s * x, -.54, z)); add(b, s * x, -.64, z + .2); } } } },
+  turret: { wi: 1, len: 1.52, dia: .34, kg: 16, nome: 'Stinger', deck: 0, build(v, add) {
+    v.m.podParts.forEach((pg, pi) => { const s = pi ? 1 : -1; for (let k = 0; k < 4; k++) add(pg, s * 3.45 + (k % 2 - .5) * .7, .35 + ((k >> 1) - .5) * .7, 1.52 - 1.52 * .5 + .12); }); } },
+  tank: { wi: 1, len: 1.2, dia: .3, kg: 23, nome: 'anticarro', deck: 1.95, build(v, add) {
+    for (const [x, y] of [[-.3, .32], [.3, .32], [-.3, -.12], [.3, -.12]]) add(v.m.rws, x, y, 1.62 - .6 + .14); } }
+};
+function rackBuild(v) {
+  const R = RACKS[v.kind]; if (!R || v.rack) return;
+  v.m.g.updateMatrixWorld(true); const slots = [], ws = new THREE.Vector3();
+  R.build(v, (parent, x, y, z) => { parent.getWorldScale(ws); const m = mkMisVis(R.len / ws.x, R.dia / ws.x); m.position.set(x, y, z); parent.add(m); slots.push({ m, full: true }); });
+  // ordem de tiro alterna os lados (como os lançadores reais)
+  const L = slots.filter((_, i) => i % 2 === 0), Rr = slots.filter((_, i) => i % 2 === 1); v.rack = { R, wi: R.wi, slots: L.flatMap((s, i) => [s, Rr[i]]).filter(Boolean) };
+}
+const realAmmo = () => { const m = G.mission; if (!m || m.moba || NET.on) return false; if (m.arcade || G.cena) return true; const k = /^t(\d+)$/.exec(m.id || ''); return !!k && +k[1] >= 10; };
+const rackLim = (v, i) => !!(v.rack && v.rack.wi === i && v === player && realAmmo() && ARMR.crew.length);
+function rackSync(v) { // suportes visíveis = mísseis que o veículo tem (o tiro esvazia do último para o primeiro)
+  const S = v.rack.slots, n = Math.floor((v.ammo[v.rack.wi] ?? 0) + 1e-6); let f = 0; for (const s of S) if (s.full) f++;
+  for (let j = S.length - 1; j >= 0 && f > n; j--) if (S[j].full && !S[j].res) { S[j].full = false; f--; }
+  for (let j = 0; j < S.length && f < n; j++) if (!S[j].full) { S[j].full = true; f++; }
+  for (const s of S) s.m.visible = s.full;
+}
+// ---- operário: humano CC0 do MakeHuman (assets/models/operario.glb), pintado por osso: macacão verde-oliva, colete laranja, luvas, botas
+const ARMR = { crew: [], cart: null, job: null, home: null, tpl: null, loading: null, msg: '' };
+const WORK_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .85, metalness: 0 });
+function operLoad() {
+  if (ARMR.loading) return ARMR.loading;
+  return ARMR.loading = Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/utils/SkeletonUtils.js')])
+    .then(([{ GLTFLoader }, SU]) => new GLTFLoader().loadAsync('assets/models/operario.glb').then(gl => { ARMR.tpl = { scene: gl.scene, SU }; operPaint(gl.scene); }))
+    .catch(e => console.warn('[operário] não carregou', e));
+}
+function operPaint(root) {
+  const cor = n => /^head|^neck/.test(n) ? [.55, .34, .22] : /^hand|^index|^middle|^pinky|^ring|^thumb/.test(n) ? [.06, .06, .05] : /^spine_0[23]|^clavicle/.test(n) ? [.8, .25, .02] : /^foot/.test(n) ? [.05, .04, .03] : [.13, .17, .07]; // pele, luvas, colete laranja, botas, macacão verde-oliva
+  root.traverse(o => { if (!o.isSkinnedMesh) return; o.castShadow = true; o.frustumCulled = false;
+    if (!/shoes/i.test(o.name)) { const g = o.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = si.count, col = new Float32Array(n * 3), names = o.skeleton.bones.map(b => b.name);
+      for (let i = 0; i < n; i++) { let bj = 0, bw = -1; for (let c = 0; c < 4; c++) { const w = sw.getComponent(i, c); if (w > bw) { bw = w; bj = si.getComponent(i, c); } }
+        const c3 = cor(names[bj] || ''); col[i * 3] = c3[0]; col[i * 3 + 1] = c3[1]; col[i * 3 + 2] = c3[2]; }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3)); o.material = WORK_MAT; } });
+}
+const OP_B = ['pelvis', 'clavicle_l', 'clavicle_r', 'upperarm_l', 'upperarm_r', 'lowerarm_l', 'lowerarm_r', 'hand_l', 'hand_r', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'head'];
+function operSpawn() {
+  const T = ARMR.tpl; if (!T) return null;
+  const inner = T.SU.clone(T.scene), root = new THREE.Group(); root.add(inner);
+  inner.updateMatrixWorld(true); const B = {}; inner.traverse(o => { if (o.isBone && OP_B.includes(o.name)) B[o.name] = o; });
+  if (OP_B.some(n => !B[n])) return null;
+  const iq = inner.getWorldQuaternion(new THREE.Quaternion()).invert(), ip = new THREE.Matrix4().copy(inner.matrixWorld).invert();
+  const W0 = {}, P0 = {}; for (const n of OP_B) { W0[n] = iq.clone().multiply(B[n].getWorldQuaternion(new THREE.Quaternion())); P0[n] = B[n].getWorldPosition(new THREE.Vector3()).applyMatrix4(ip); }
+  const box3 = new THREE.Box3().setFromObject(inner), H = box3.max.y - box3.min.y, k = 1.78 / H; inner.scale.setScalar(k); inner.position.y = -box3.min.y * k;
+  const shoe = []; inner.traverse(o => { if (o.isSkinnedMesh && /shoes/i.test(o.name)) { o.geometry.computeBoundingBox(); shoe.push(o.geometry.boundingBox.getCenter(new THREE.Vector3())); } });
+  const fz = shoe.length ? Math.sign((shoe[0].z) - P0.foot_l.z) || 1 : 1, sx = Math.sign(P0.upperarm_l.x) || 1; // frente do modelo (+z ou -z) e lado esquerdo
+  const d0 = (a, b) => P0[b].clone().sub(P0[a]).normalize();
+  const D0 = { upperarm_l: d0('upperarm_l', 'lowerarm_l'), upperarm_r: d0('upperarm_r', 'lowerarm_r'), lowerarm_l: d0('lowerarm_l', 'hand_l'), lowerarm_r: d0('lowerarm_r', 'hand_r'),
+    thigh_l: d0('thigh_l', 'calf_l'), thigh_r: d0('thigh_r', 'calf_r'), calf_l: d0('calf_l', 'foot_l'), calf_r: d0('calf_r', 'foot_l'.replace('_l', '_r')) };
+  const hat = mkHat(.23, '#d8a21a'); root.add(hat);
+  const w = { root, inner, B, W0, P0, D0, fz, sx, hat, pos: new THREE.Vector3(), yaw: 0, ph: 0, st: 'parado', held: null, t: 0, y: 0 };
+  scene.add(root); return w;
+}
+// pose por direções no espaço do modelo: F = frente, U = cima, S = lado (esquerdo do boneco = +sx)
+const _aq = new THREE.Quaternion(), _aq2 = new THREE.Quaternion(), _aov = new THREE.Vector3();
+function operPose(w, P) {
+  const { B, W0, D0, fz, sx } = w, F = z => z * fz, Wn = {};
+  const dir = (x, y, z) => new THREE.Vector3(x * sx, y, F(z)).normalize();
+  const seg = (n, d, par) => { const q = new THREE.Quaternion().setFromUnitVectors(D0[n], d).multiply(W0[n]); Wn[n] = q; B[n].quaternion.copy(_aq.copy(Wn[par] || W0[par]).invert().multiply(q)); return q; };
+  const follow = (n, par, R) => { const q = R.clone().multiply(W0[n]); Wn[n] = q; B[n].quaternion.copy(_aq.copy(Wn[par]).invert().multiply(q)); };
+  for (const sd of ['l', 'r']) { const s = sd === 'l' ? 1 : -1, p = P[sd];
+    seg('thigh_' + sd, dir(0, -Math.cos(p.th), Math.sin(p.th)), 'pelvis');
+    seg('calf_' + sd, dir(0, -Math.cos(p.th - p.kn), Math.sin(p.th - p.kn)), 'thigh_' + sd);
+    Wn['foot_' + sd] = W0['foot_' + sd]; B['foot_' + sd].quaternion.copy(_aq.copy(Wn['calf_' + sd]).invert().multiply(W0['foot_' + sd]));
+    const ua = p.ua.clone ? p.ua.clone() : dir(s * p.ua[0], p.ua[1], p.ua[2]), la = p.la.clone ? p.la.clone() : dir(s * p.la[0], p.la[1], p.la[2]);
+    seg('upperarm_' + sd, ua.normalize(), 'clavicle_' + sd); const ql = seg('lowerarm_' + sd, la.normalize(), 'upperarm_' + sd);
+    follow('hand_' + sd, 'lowerarm_' + sd, new THREE.Quaternion().setFromUnitVectors(D0['lowerarm_' + sd], la.normalize())); }
+}
+function operPoseFor(w, mode, ph, reach) {
+  const sw = Math.sin(ph), walk = mode !== 'parado' && mode !== 'ergue' && mode !== 'pega', a = walk ? .42 * sw : 0;
+  const leg = s => ({ th: walk ? a * s : 0, kn: walk ? Math.max(0, .7 * Math.sin(ph * s + (s > 0 ? 0 : Math.PI) - .6) * (s > 0 ? 1 : 1)) + .05 : .05 });
+  const P = { l: leg(1), r: leg(-1) };
+  if (walk) { P.l.th = .42 * sw; P.r.th = -.42 * sw; P.l.kn = .05 + .75 * Math.max(0, -Math.sin(ph - .5)); P.r.kn = .05 + .75 * Math.max(0, Math.sin(ph - .5)); }
+  for (const sd of ['l', 'r']) { const s = sd === 'l' ? 1 : -1;
+    if (mode === 'empurra') { P[sd].ua = [.22, -.55, .8]; P[sd].la = [.05, -.15, 1]; }
+    else if (mode === 'carrega' || mode === 'pega') { P[sd].ua = [.18, -.9, .4]; P[sd].la = [-.35, .05, 1]; }
+    else if (mode === 'ergue' && reach) { P[sd].ua = reach[sd].clone(); P[sd].la = reach[sd].clone(); }
+    else { const b = walk ? -.32 * sw * s : 0; P[sd].ua = [.14, -Math.cos(b), Math.sin(b)]; P[sd].la = [.08, -.95, .28 + (walk ? .1 : 0)]; } }
+  operPose(w, P);
+}
+function operPlace(w) {
+  w.root.position.set(w.pos.x, w.pos.y + w.y, w.pos.z); w.root.rotation.y = w.yaw + (w.fz > 0 ? 0 : Math.PI);
+  w.root.updateMatrixWorld(true); w.B.head.getWorldPosition(_aov); w.hat.position.copy(w.root.worldToLocal(_aov)); w.hat.position.y += .15;
+}
+const _ahl = new THREE.Vector3(), _ahr = new THREE.Vector3();
+function handsMid(w, out) { w.B.hand_l.getWorldPosition(_ahl); w.B.hand_r.getWorldPosition(_ahr); return out.copy(_ahl).add(_ahr).multiplyScalar(.5); }
+// ---- carrinho de munição (como o MJ-1/trailer de armamento): plataforma baixa, 4 rodas, berços e barra de empurrar
+function mkMunCart() {
+  const g = new THREE.Group();
+  g.add(box(1.3, .1, 2.6, MIS_MAT.rail, 0, .5, 0), box(.08, .45, .08, MIS_MAT.rail, -.6, .75, -1.35), box(.08, .45, .08, MIS_MAT.rail, .6, .75, -1.35), box(1.3, .06, .06, MIS_MAT.band, 0, .98, -1.35));
+  for (const z of [-.8, .8]) g.add(box(1.3, .12, .14, MIS_MAT.rail, 0, .6, z)); // berços
+  for (const [x, z] of [[-.58, -1], [.58, -1], [-.58, 1], [.58, 1]]) { const wl = cyl(.2, .2, .12, 12, MIS_MAT.tip, x, .2, z); wl.rotation.z = Math.PI / 2; g.add(wl); g.add(box(.06, .3, .06, MIS_MAT.rail, x, .38, z)); }
+  g.userData.mis = []; return g;
+}
+function cartLoad(cart, R, n) { // até 8 mísseis em 2 camadas de 4
+  for (const m of cart.userData.mis) cart.remove(m); cart.userData.mis = [];
+  const dia = Math.max(R.dia, .1);
+  for (let i = 0; i < n; i++) { const m = mkMisVis(R.len, R.dia); m.position.set(((i % 4) - 1.5) * Math.max(.28, dia * 1.25), .72 + Math.floor(i / 4) * (dia + .04), 0); cart.add(m); cart.userData.mis.push(m); }
+}
+function armHome() {
+  const b = buildings.find(q => q.name === 'Munição' && q.alive && tmB(q) === 'A') || buildings.find(q => q.name === 'Munição') || buildings.find(q => q.name === 'Centro de comando');
+  const p = b ? b.pos : new THREE.Vector3(0, 0, 0), d = Math.hypot(p.x, p.z) || 1, r = b ? b.radius + 4 : 0;
+  return new THREE.Vector3(p.x - p.x / d * r, 0, p.z - p.z / d * r);
+}
+function armClear() { for (const w of ARMR.crew) { scene.remove(w.root); if (w.held) w.held.removeFromParent(); } if (ARMR.cart) scene.remove(ARMR.cart); ARMR.crew = []; ARMR.cart = null; ARMR.job = null; ARMR.msg = ''; }
+function armSetup() {
+  armClear(); for (const v of vehicles) if (!v.wing && v.team !== 'e') rackBuild(v);
+  if (!realAmmo() || !ARMR.tpl) return;
+  ARMR.home = armHome();
+  for (let i = 0; i < 3; i++) { const w = operSpawn(); if (!w) break; w.home = ARMR.home.clone().add(new THREE.Vector3((i - 1) * 1.6, 0, 0)); w.pos.copy(w.home); w.pos.y = heightAt(w.pos.x, w.pos.z); w.yaw = Math.atan2(-w.pos.x, -w.pos.z); operPoseFor(w, 'parado', 0); operPlace(w); ARMR.crew.push(w); }
+  const c = ARMR.cart = mkMunCart(); c.position.copy(ARMR.home).add(new THREE.Vector3(0, 0, 0)); c.position.x += 4; c.position.y = heightAt(c.position.x, c.position.z); scene.add(c);
+  cartLoad(c, RACKS.heli, 8); // cheio no início: compila os materiais com o resto da missão
+}
+// ponto de serviço: o veículo parado onde ele é rearmado
+function armParked(v) {
+  if (!v || !v.alive || !v.rack) return false;
+  if (v.cls === 'turret') return true;
+  if (v.def.plane) return v.onGround && v.spd < 3 && onRunway(v.pos.x, v.pos.z);
+  const pad = v.pad || PADS[v.kind]; if (!pad) return false; const d = Math.hypot(v.pos.x - pad[0], v.pos.z - pad[1]);
+  return d < (v.cls === 'heli' ? 11 : 9) && (v.cls === 'heli' ? v.pos.y - heliGround(v) < 1.5 && Math.hypot(v.vel.x, v.vel.z) < 2 : Math.abs(v.speed) < 1);
+}
+const _aw = new THREE.Vector3(), _av = new THREE.Vector3();
+function slotWorld(s, out) { return s.m.getWorldPosition(out); }
+function walkTo(w, tx, tz, sp, dt, mode) {
+  const dx = tx - w.pos.x, dz = tz - w.pos.z, d = Math.hypot(dx, dz);
+  if (d < .12) { w.mode = mode === 'empurra' ? 'parado' : mode === 'carrega' ? 'pega' : 'parado'; return true; }
+  const st = Math.min(d, sp * dt); w.pos.x += dx / d * st; w.pos.z += dz / d * st; w.pos.y = Math.max(heightAt(w.pos.x, w.pos.z), region.water);
+  w.yaw += clamp(angDiff(Math.atan2(dx, dz), w.yaw), -6 * dt, 6 * dt); w.ph += st * (mode === 'corre' ? 2.6 : 3.4); w.mode = mode; return false;
+}
+function armStep(dt) {
+  for (const v of vehicles) if (v.rack && v.alive) rackSync(v);
+  if (!ARMR.crew.length) return;
+  const v = player, J = ARMR.job, C = ARMR.cart;
+  const need = v && v.rack && realAmmo() ? v.rack.slots.filter(s => !s.full && !s.res).length : 0;
+  if (!J && need && armParked(v)) ARMR.job = { v, ph: 'ida', R: v.rack.R };
+  const job = ARMR.job;
+  if (job && (job.v !== player || !armParked(job.v)) && job.ph !== 'volta') { job.ph = 'volta'; for (const w of ARMR.crew) { if (w.slot) { w.slot.res = false; w.slot = null; } if (w.held) { w.held.removeFromParent(); w.held = null; } } }
+  ARMR.msg = '';
+  if (job) {
+    const tv = job.v, R = job.R;
+    // carrinho para ao lado do veículo, do lado do 1º suporte vazio
+    if (!job.spot) { const s0 = tv.rack.slots.find(s => !s.full) || tv.rack.slots[0]; slotWorld(s0, _aw); let ox = _aw.x - tv.pos.x, oz = _aw.z - tv.pos.z, ol = Math.hypot(ox, oz);
+      if (ol < 1) { ox = -Math.sin(tv.yaw); oz = -Math.cos(tv.yaw); ol = 1; } // lançador no centro (tanque): o carrinho vem por trás
+      job.spot = new THREE.Vector3(tv.pos.x + ox / ol * (ol + 3.2), 0, tv.pos.z + oz / ol * (ol + 3.2)); job.out = new THREE.Vector2(ox / ol, oz / ol);
+      if (!job.loaded) { job.loaded = Math.min(8, need); cartLoad(C, R, job.loaded); } }
+    const [A, Bw, Cw] = ARMR.crew;
+    if (job.ph === 'ida' || job.ph === 'volta' || job.ph === 'refaz') {
+      const goal = job.ph === 'ida' ? job.spot : ARMR.home.clone().add(new THREE.Vector3(4, 0, 0));
+      const dx = goal.x - C.position.x, dz = goal.z - C.position.z, d = Math.hypot(dx, dz), cy = Math.atan2(dx, dz);
+      if (d > .3) { const st = Math.min(d, (d > 20 ? 4.2 : 2.4) * dt); C.position.x += dx / d * st; C.position.z += dz / d * st; C.rotation.y += clamp(angDiff(cy, C.rotation.y), -2 * dt, 2 * dt); }
+      C.position.y = Math.max(heightAt(C.position.x, C.position.z), region.water);
+      // A empurra pela barra (atrás do carrinho); B e C andam ao lado
+      const bx = C.position.x - Math.sin(C.rotation.y) * 2.05, bz = C.position.z - Math.cos(C.rotation.y) * 2.05;
+      walkTo(A, bx, bz, 4.6, dt, 'empurra'); if (d > .3) { A.yaw = C.rotation.y; A.mode = 'empurra'; } else A.mode = 'parado';
+      for (const [w, s] of [[Bw, 1], [Cw, -1]]) if (w) walkTo(w, C.position.x + Math.cos(C.rotation.y) * 1.4 * s, C.position.z - Math.sin(C.rotation.y) * 1.4 * s, 4.6, dt, 'anda');
+      ARMR.msg = job.ph === 'ida' ? 'OPERÁRIOS TRAZENDO ' + job.loaded + ' MÍSSEIS NO CARRINHO' : job.ph === 'refaz' ? 'OPERÁRIOS BUSCANDO MAIS MÍSSEIS NO DEPÓSITO' : '';
+      if (d <= .3) { if (job.ph === 'ida') job.ph = 'carga';
+        else if (job.ph === 'refaz') { const n2 = Math.min(8, tv.rack.slots.filter(s => !s.full && !s.res).length); if (!n2 || !armParked(tv) || tv !== player) ARMR.job = null; else { job.loaded = n2; cartLoad(C, R, n2); job.ph = 'ida'; } }
+        else { ARMR.job = null; for (const w of ARMR.crew) w.mode = 'parado'; } }
+    } else if (job.ph === 'carga') {
+      const left = C.userData.mis.filter(m => m.visible).length;
+      for (const w of [Bw, Cw, A]) { if (!w) continue;
+        if (!w.slot) { if (w === A && (Bw || Cw)) { walkTo(w, C.position.x - Math.sin(C.rotation.y) * 2.05, C.position.z - Math.cos(C.rotation.y) * 2.05, 2, dt, 'anda'); continue; } // A segura o carrinho
+          const s = left > ARMR.crew.filter(q => q.slot && !q.held).length ? tv.rack.slots.find(q => !q.full && !q.res) : null;
+          if (!s) { walkTo(w, C.position.x + Math.cos(C.rotation.y) * 1.4 * (w === Bw ? 1 : -1), C.position.z - Math.sin(C.rotation.y) * 1.4 * (w === Bw ? 1 : -1), 3, dt, 'anda'); continue; }
+          s.res = true; w.slot = s; w.st = 'busca'; w.t = 0; }
+        const s = w.slot;
+        if (w.st === 'busca') { // vai até o carrinho
+          if (walkTo(w, C.position.x + Math.cos(C.rotation.y) * .95 * (w === Cw ? -1 : 1), C.position.z - Math.sin(C.rotation.y) * .95 * (w === Cw ? -1 : 1), 3, dt, 'anda')) { w.st = 'pega'; w.t = 0; w.yaw = Math.atan2(C.position.x - w.pos.x, C.position.z - w.pos.z); } }
+        else if (w.st === 'pega') { w.mode = 'pega'; w.t += dt; w.y = -Math.sin(Math.min(1, w.t / .9) * Math.PI) * .25; // agacha um pouco e pega
+          if (w.t > .9) { const cm = C.userData.mis.find(m => m.visible); if (cm) cm.visible = false; w.held = mkMisVis(R.len, R.dia); scene.add(w.held); w.st = 'leva'; w.y = 0; } }
+        else if (w.st === 'leva') { slotWorld(s, _aw); const ox = job.out.x, oz = job.out.y, gx = _aw.x + ox * .75, gz = _aw.z + oz * .75;
+          const onDeck = R.deck > 0, tx = onDeck ? tv.pos.x - Math.sin(tv.yaw) * .6 + (w === Bw ? .7 : -.7) * Math.cos(tv.yaw) : gx, tz = onDeck ? tv.pos.z - Math.cos(tv.yaw) * .6 - (w === Bw ? .7 : -.7) * Math.sin(tv.yaw) : gz;
+          const hs = Math.max(onDeck ? R.deck : 0, _aw.y - Math.max(heightAt(tx, tz), region.water) - 1.45); // suporte alto: sobe no casco/plataforma (escada)
+          if (hs > .4) { const dd = Math.hypot(tx - w.pos.x, tz - w.pos.z); w.y = lerp(w.y, dd < 4.5 ? hs : 0, Math.min(1, 4 * dt)); }
+          if (walkTo(w, tx, tz, 2.4, dt, 'carrega')) { w.st = 'ergue'; w.t = 0; } }
+        else if (w.st === 'ergue') { w.t += dt; slotWorld(s, _aw); w.yaw += clamp(angDiff(Math.atan2(_aw.x - w.pos.x, _aw.z - w.pos.z), w.yaw), -5 * dt, 5 * dt);
+          const sh = w.B.upperarm_l.getWorldPosition(new THREE.Vector3()), tgt = w.inner.worldToLocal(_aw.clone()), shl = w.inner.worldToLocal(sh);
+          const dl = tgt.clone().sub(shl).normalize(); const reach = { l: dl, r: dl.clone() };
+          // converte de volta para o espaço do modelo (operPose espera direção "lógica"; aqui já está no espaço do modelo)
+          reach.l = new THREE.Vector3(dl.x, dl.y, dl.z); reach.r = reach.l.clone(); w.mode = 'ergue'; w.reach = reach;
+          if (w.held) { const k = clamp((w.t - .6) / .9, 0, 1); handsMid(w, _av); w.held.position.lerpVectors(_av, _aw, k); s.m.getWorldQuaternion(w.held.quaternion); }
+          if (w.t > 1.7) { w.desce = true; if (w.held) { scene.remove(w.held); w.held = null; } s.full = true; s.res = false; w.slot = null; w.st = '';
+            tv.ammo[tv.rack.wi] = Math.min(tv.def.weapons[tv.rack.wi].ammo, (tv.ammo[tv.rack.wi] || 0) + 1); if (G.res) G.res.municao = Math.max(0, G.res.municao - 10);
+            sfx('beep', .25, _aw); if (!tv.rack.slots.some(q => !q.full)) { job.ph = 'volta'; if (tv === player) radio('Armeiros: ' + tv.rack.slots.length + ' mísseis ' + R.nome + ' carregados. Pode sair.'); } } }
+        if (!w.slot && w.y > .02) w.y = lerp(w.y, 0, Math.min(1, 3 * dt));
+        if (w.held && w.st !== 'ergue') { handsMid(w, _av); w.held.position.copy(_av); w.held.rotation.set(0, w.yaw + Math.PI / 2, 0); } }
+      const n = tv.rack.slots.filter(s => s.full).length; ARMR.msg = 'OPERÁRIOS CARREGANDO MÍSSEIS ' + R.nome.toUpperCase() + ' · ' + n + '/' + tv.rack.slots.length;
+      if (!C.userData.mis.some(m => m.visible) && !ARMR.crew.some(w => w.held) && tv.rack.slots.some(s => !s.full)) job.ph = 'refaz';
+    }
+  } else { for (const w of ARMR.crew) { if (w.pos.distanceTo(w.home) > .3) walkTo(w, w.home.x, w.home.z, 3, dt, 'anda'); else { w.mode = 'parado'; w.yaw += clamp(angDiff(Math.atan2(-w.pos.x, -w.pos.z), w.yaw), -2 * dt, 2 * dt); } w.y = lerp(w.y, 0, Math.min(1, 4 * dt)); } }
+  for (const w of ARMR.crew) { if (w.mode !== 'ergue') w.reach = null; operPoseFor(w, w.mode || 'parado', w.ph, w.reach); operPlace(w); }
+}
+// ?cena=recarga&v=heli|tank|gaviao|turret — abre direto na recarga dos mísseis, com câmera de lado (para ver onde cada um entra)
+function armCena() {
+  const q = new URLSearchParams(location.search); if (q.get('cena') !== 'recarga') return;
+  const vk = q.get('v') || 'heli', base = MISSIONS.find(m => m.id === 't10');
+  const m = Object.assign({}, base, { id: 't10', waves: [], hints: [], mx: null, objectives: [{ type: 'kill', what: 'dropship', n: 999, label: 'Cena: recarga de mísseis pelos operários' }], preset: 'Meio-dia', heat: 0 });
+  G.cena = vk; S.autoQ = false;
+  const go = () => { startMission(m); const t0 = performance.now();
+    const wait = () => { if (G.state !== 'play' || G.loading || !ARMR.crew.length) { if (performance.now() - t0 < 60000) return setTimeout(wait, 300); }
+      const ok = $('guideOk'); if (ok) ok.click(); G.paused = false;
+      const v = vehicles.find(w => w.kind === vk && !w.wing); if (!v) return; switchTo(v); setTimeout(() => { const ok2 = $('guideOk'); if (ok2) ok2.click(); G.paused = false; }, 400);
+      if (v.def.plane) { v.onGround = true; v.spd = 0; v.pitch = 0; v.roll = 0; v.thrT = 0; v.pos.set(RW.x0 + 60, heightAt(RW.x0 + 60, RW.z) + 1.75, RW.z); v.yaw = Math.PI / 2; }
+      else if (v.cls !== 'turret') { const p = v.pad || PADS[v.kind]; v.pos.set(p[0], v.pos.y, p[1]); v.vel.set(0, 0, 0); v.speed = 0; }
+      v.ammo[v.rack.wi] = 0; for (const s of v.rack.slots) s.full = false; };
+    setTimeout(wait, 1200); };
+  operLoad().then(() => setTimeout(go, 300));
+}
+function armCam(dt) { // câmera da cena: de lado, um pouco acima, olhando o lançador
+  const v = player; if (!G.cena || !v || !v.rack) return false;
+  const s = v.rack.slots[0]; s.m.getWorldPosition(_aw); const j = ARMR.job; let ox, oz;
+  ox = Math.cos(v.yaw); oz = -Math.sin(v.yaw); if (j && j.out && j.out.x * ox + j.out.y * oz < 0) { ox = -ox; oz = -oz; } // lado do carrinho
+  if (v.cls === 'turret' && j && j.out) { ox = j.out.x; oz = j.out.y; } // torreta gira: a câmera fica do lado onde os operários trabalham
+  const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), dist = v.cls === 'turret' ? 15 : v.def.plane ? 13 : v.cls === 'tank' ? 11 : 9;
+  const cx = v.pos.x + ox * dist + fx * 5, cz = v.pos.z + oz * dist + fz * 5, cy = Math.max(heightAt(cx, cz) + 1.7, _aw.y + (v.cls === 'tank' || v.cls === 'turret' ? 2.5 : 1.2));
+  camera.position.lerp(_av.set(cx, cy, cz), Math.min(1, 2.5 * dt)); camera.lookAt((_aw.x + v.pos.x) / 2, _aw.y - .6, (_aw.z + v.pos.z) / 2); return true;
+}
 function compileAll() {
   const g = new THREE.Group(); g.visible = false; // invisível: o compile do three percorre tudo (luzes só as visíveis); o desenho não
   const mats = new Set([PMAT.bullet, PMAT.bulletE, PMAT.shell, PMAT.missile, PMAT.plasma, PMAT.lob, PMAT.bomb, FB_MAT, AIB_MAT, TRACTOR_MAT, SONIC_MAT, M.ruin, M.rock]);
@@ -10075,7 +10349,7 @@ function updateMission(dt) {
 }
 function missionStep(dt) {
   const m = G.mission;
-  G.time += dt; enemyCommander(dt); updateResources(dt); if (m.moba) { updateLaneWaves(dt); updateDiplomacy(dt); }
+  G.time += dt; enemyCommander(dt); updateResources(dt); try { armStep(dt); } catch (err) { console.error('[armeiros]', err); } if (m.moba) { updateLaneWaves(dt); updateDiplomacy(dt); }
   // ondas
   if (m.arcade) {
     waveDelay += dt; // onda nova a cada 45 s mesmo com inimigos vivos (ou antes, se limpar o céu)
@@ -10156,6 +10430,7 @@ function logBalance(win) {
   const H = store.get('ch_balance') || []; H.push(row); store.set('ch_balance', H.slice(-100)); console.log('[equilíbrio]', row);
 }
 function endMission(win) {
+  if (G.cena) return; // cena de recarga: não termina
   try { saveCampRes(); } catch (e) { }
   if (NET.on) netEnd(win);
   const m0moba = !!(G.mission && G.mission.moba); if (!NET.on) { logBalance(win); G.lastWin = !!win; if (!m0moba) { updateSkillProfile(); commanderLearn(!win); } }
@@ -10295,6 +10570,7 @@ function updateHud(dt) {
   if (v && v.alive && AIR_SHAPE[v.kind] && AIR_SHAPE[v.kind].rotor && (v.rotorHp ?? 1) < 1) { const nb = v.bladeCut ? v.bladeCut.filter(f => f < 1).length : 0;
     msg = v.rotorDead ? 'HÉLICE DESTRUÍDA · o helicóptero não voa mais' : 'HÉLICE DANIFICADA · ' + Math.round(v.rotorHp * 100) + '%' + (nb ? ' · ' + nb + (nb > 1 ? ' PÁS QUEBRADAS' : ' PÁ QUEBRADA') + ' — POUSE' : ''); bad = true; }
   if (G.altFlash > 0) G.altFlash -= dt;
+  if (ARMR.msg && !msg) msg = ARMR.msg;
   if (G.rearm && !msg) { const k = G.supplyK || [1, 1];
     msg = (k[1] > 0 ? 'REARMANDO' : 'SEM MUNIÇÃO NA BASE') + ' · ' + (k[0] > 0 ? 'ABASTECENDO ' + Math.round((v.fuel ?? 1) * 100) + '%' : 'SEM COMBUSTÍVEL NA BASE') + ' · REPARO ' + Math.round(v.hp / v.maxHp * 100) + '%'; }
   if (G.autoAim && G.autoTgt && !msg) msg = 'MIRA AUTOMÁTICA · ' + G.autoTgt.def.name;
@@ -11883,6 +12159,7 @@ function netRoom() {
   Rede.R.aoConversa = (de, txt) => { const c = $('chat'), p = el('p', de ? '' : 'sis'); if (de) p.appendChild(el('b', '', de + ': ')); p.appendChild(document.createTextNode(txt)); c.appendChild(p); while (c.children.length > 60) c.removeChild(c.firstChild); c.scrollTop = c.scrollHeight; };
   Rede.R.aoFim = txt => { if (NET.on) { netStop(); toMenu(); } netOpen(); netMsg(txt, true); };
   Rede.R.aoSair = (id, nick) => { if (NET.on) { Rede.manda({ k: 'sai', id, nick }); netLeft(id, nick); } };
+  setTimeout(operLoad, 2500); armCena(); // 17/12: operários (armeiros) carregam cedo; ?cena=recarga abre a cena da recarga
   if (new URLSearchParams(location.search).get('sala')) setTimeout(netOpen, 0); // link de convite antigo: abre direto no Multijogador
 }
 
@@ -11895,4 +12172,4 @@ frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateWear(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); if (INF.units.length && G.state === 'play') updateInfantry(dt); } }
 upgradeTextures();
 if (/[?&]bot=1/.test(location.search)) G.bot = true;
-window.__CH = { MOBA_DUO, MOBA_FORT, cargoGuide, MENU_BOLTS, updateLane, mmapFrame, heroisDe, PIL, PIL_CFG, FAB, fabKey, fabVeic, MMAP, MOBA_TEST, MOBA_TRI, MOBA_FIM, mobaPct, pilSetup, lwSpawn, startMission, MOB, mobMem, mobThink, mobPick, mobScore, mobHit, mobHeavy, NC, COOP, coopMark, NET, Rede, netBegin, netRespawn, netVehRow, damagePlayer, damageEnemy, spawnProjectile, projectiles, ENEMY, NET_MAPAS, buildWorld, TECHS, techBuy, techToggle, armorPlates, TEAM, DIP, hostile, teamIntegrity, MOBA_ALI, XBASES, dipAct, dipToggle, dipSync, updateDiplomacy, get OBJ() { return objectives; }, LW, LANE, groundLaunch, aimBuilding, SLIDE, crashHit, propMove, envQuery, barrierBlock, lightShown, darkenPiece, COLOR_HALOS, COLOR_LIGHTS, LIGHTS, wreckVehicle, SHIP_FL, get MX() { return MX; }, JAM, mxStep, switchByKey, cargoDeliver, mxHurtTruck, spawnWave, tierSpread, mxJamHide, endMission, mxTaskTarget, mxDefsDown, mxMamDeliver, tierCalc, tierFinish, tierPar, get prog() { return prog; }, LANE, LANE_GL, LIGHTS, LW, LW_UNIT, LW_TOWER, lanePlan, MOBA_TEST, BASE_B, baseBIntegrity, BASE_LOD, spawnProjectile, SHOT_STARS, SMALL_STARS, SOM, CARGO, CARRY, BEAM, addCargo, cargoZone, TR, buildings, PADS, heightAt, get mouse() { return mouse; }, keys, STYLE, styleText, EXT, MODEL_SLOTS, applyExternalModel, impact, impactDir, VEH_LIGHTS, FIRE, beamMotes, TRIAL, objectives: () => objectives, RESC, civStep, rescueStep, LMARKS, RAMPS, groundAt, landJump, TREE_LOD, updateTreeLOD, M, rotorDamage, rotorLost, aircraftContact, INF, JOBS, startJob, updateRepairs, updateInfantry, spawnInfantry, PART_JOB, drawRadar, sheets, WEAR, wearStamp, lightning, FIRE, JOBS, buyTech, fire, projectiles2: () => projectiles, ECMD, EMEM, DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; }, hurtVehicle, switchTo, bladeState };
+window.__CH = { ARMR, RACKS, armSetup, MOBA_DUO, MOBA_FORT, cargoGuide, MENU_BOLTS, updateLane, mmapFrame, heroisDe, PIL, PIL_CFG, FAB, fabKey, fabVeic, MMAP, MOBA_TEST, MOBA_TRI, MOBA_FIM, mobaPct, pilSetup, lwSpawn, startMission, MOB, mobMem, mobThink, mobPick, mobScore, mobHit, mobHeavy, NC, COOP, coopMark, NET, Rede, netBegin, netRespawn, netVehRow, damagePlayer, damageEnemy, spawnProjectile, projectiles, ENEMY, NET_MAPAS, buildWorld, TECHS, techBuy, techToggle, armorPlates, TEAM, DIP, hostile, teamIntegrity, MOBA_ALI, XBASES, dipAct, dipToggle, dipSync, updateDiplomacy, get OBJ() { return objectives; }, LW, LANE, groundLaunch, aimBuilding, SLIDE, crashHit, propMove, envQuery, barrierBlock, lightShown, darkenPiece, COLOR_HALOS, COLOR_LIGHTS, LIGHTS, wreckVehicle, SHIP_FL, get MX() { return MX; }, JAM, mxStep, switchByKey, cargoDeliver, mxHurtTruck, spawnWave, tierSpread, mxJamHide, endMission, mxTaskTarget, mxDefsDown, mxMamDeliver, tierCalc, tierFinish, tierPar, get prog() { return prog; }, LANE, LANE_GL, LIGHTS, LW, LW_UNIT, LW_TOWER, lanePlan, MOBA_TEST, BASE_B, baseBIntegrity, BASE_LOD, spawnProjectile, SHOT_STARS, SMALL_STARS, SOM, CARGO, CARRY, BEAM, addCargo, cargoZone, TR, buildings, PADS, heightAt, get mouse() { return mouse; }, keys, STYLE, styleText, EXT, MODEL_SLOTS, applyExternalModel, impact, impactDir, VEH_LIGHTS, FIRE, beamMotes, TRIAL, objectives: () => objectives, RESC, civStep, rescueStep, LMARKS, RAMPS, groundAt, landJump, TREE_LOD, updateTreeLOD, M, rotorDamage, rotorLost, aircraftContact, INF, JOBS, startJob, updateRepairs, updateInfantry, spawnInfantry, PART_JOB, drawRadar, sheets, WEAR, wearStamp, lightning, FIRE, JOBS, buyTech, fire, projectiles2: () => projectiles, ECMD, EMEM, DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; }, hurtVehicle, switchTo, bladeState };
