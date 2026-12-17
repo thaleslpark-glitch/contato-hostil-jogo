@@ -7016,7 +7016,10 @@ function updatePlayer(dt) {
   teleStep(v, dt, fire0() && !primaryBlocked); learnFromPlayer(v, dt);
   // secundária (mísseis): segurar = travar no alvo sob a mira; soltar = disparar (toque rápido dispara no mais alinhado)
   const hold = fire1();
-  if (v.def.weapons[1].kind === 'tractor') { const on = hold && !(v.wOff && v.wOff[1]); tractorBeam(v, v.def.weapons[1], on, dt); cargoStep(v, dt, on && TR.on > .5); v.secHeld = false; G.holding = false; }
+  if (v.def.weapons[1].kind === 'tractor') { // 17/12: clique direito liga/desliga o raio abdutor (não precisa segurar)
+    if (hold && !v.trPrev) { v.trOn = !v.trOn; radio('Raio abdutor ' + (v.trOn ? 'LIGADO (clique direito de novo para desligar e largar a carga).' : 'DESLIGADO.')); }
+    v.trPrev = hold; if (v.ammo[1] <= 0 && v.trOn) { v.trOn = false; radio('Raio abdutor desligou: sem energia.'); }
+    const on = v.trOn && !(v.wOff && v.wOff[1]); tractorBeam(v, v.def.weapons[1], on, dt); cargoStep(v, dt, on && TR.on > .5); v.secHeld = false; G.holding = false; }
   else {
   if (!hold && v.secHeld) { fire(v, 1); G.locked = false; G.lock = null; G.lockP = 0; }
   v.secHeld = hold; G.holding = hold; }
@@ -7786,7 +7789,8 @@ const CARGO_TYPES = { crate: true };
 // peso (t), vagas no feixe do Disco (12 ao todo) e comprimento na caçamba (m). Pesquisa (13/12): o feixe ficou entre o CH-53K
 // (16 t no gancho) e o Mi-26 (20 t); as vagas seguem o Medivac do StarCraft II ("8 pequenas, 4 médias, 2 grandes ou 1 massiva").
 const CARGO_CLS = { conteiner: { w: 6, v: 4, len: 3.6 }, capsula: { w: 1.5, v: 4, len: 3.4 }, caixa: { w: .5, v: 1, len: 2.5 }, tambor: { w: .8, v: 1, len: 2.3 }, caixapreta: { w: .05, v: 1, len: 1.8 }, suprimento: { w: .8, v: 1, len: 2.4 } };
-const BEAM = { cap: 18, slots: 12 }; // feixe: 3 pesadas (contêiner ou cápsula), ou 1 prédio pequeno, ou 12 leves; mistura vale (2 pesadas + 4 leves...)
+const BEAM = { cap: 54, slots: 36, max: 9, top: 3 }; // 17/12: feixe mais forte — até 9 objetos: 3 no alto e o resto pendurado embaixo, balançando
+// (antes: cap 18, slots 12) // feixe: 3 pesadas (contêiner ou cápsula), ou 1 prédio pequeno, ou 12 leves; mistura vale (2 pesadas + 4 leves...)
 const BLD_MAX_R = 10.5;              // prédios até este raio cabem no feixe (Radar, Combustível, Mineração, Munição, Gerador)
 const CARRY = { saucer: { cap: BEAM.cap }, heli: { cap: 6, sling: 9 },
   bigfoot: { cap: 12, bed: { y: 3.5, z0: 1.1, len: 7.7 } }, hover: { cap: 6, bed: { y: 2.4, z0: 1.4, len: 4.2 } }, corisco: { cap: 1.5, bed: { y: 1.9, z0: .3, len: 2.7 } } };
@@ -7871,6 +7875,7 @@ function beamPick(v, dt) {
   const L = (v.load ||= []);
   if (L.some(o => o.isBuilding)) return;
   if ((TR.pickT = (TR.pickT || 0) - dt) > 0) return;
+  if (L.length >= BEAM.max) return; // máximo de 9 objetos no feixe
   const freeW = BEAM.cap - loadW(v), freeV = BEAM.slots - loadV(v), R = TR.R1; let best = null, bd = 1e9, big = null;
   // 17/12: pega no ar o que está caindo dentro do cone do feixe (escapou ou foi solto sem querer)
   { const gy = Math.max(heightAt(v.pos.x, v.pos.z), region.water), Hb = Math.max(4, v.pos.y - 1.6 - gy);
@@ -7881,7 +7886,7 @@ function beamPick(v, dt) {
     if (cargoW(o) > freeW + 1e-6 || cargoV(o) > freeV) { big = o; return; } if (d < bd) { bd = d; best = o; } });
   if (best) {
     cargoGrab(best, v); TR.pickT = .3; TR.slipCd = Math.max(TR.slipCd || 0, 2); sfx('power', .5, v.pos); // 2 s de carência após cada pega
-    if (!TR.tipMulti) { TR.tipMulti = true; radio('Carga presa no feixe. Segure o botão direito para levar: dá para juntar até 3 pesadas ou 12 leves; soltar larga tudo.'); }
+    if (!TR.tipMulti) { TR.tipMulti = true; radio('Carga presa no feixe. O raio fica ligado até você clicar o direito de novo: dá para juntar até 9 objetos (3 no alto, o resto pendurado embaixo); soltar larga tudo.'); }
     else if (cargoFill(v) >= .999) radio(`Feixe lotado: ${L.length} carga${L.length > 1 ? 's' : ''} (${loadV(v)}/${BEAM.slots} vagas, ${tons(loadW(v))}/${BEAM.cap} t). Cheio assim, velocidade média é segura; curva fechada ou velocidade máxima podem derrubar uma.`);
     return;
   }
@@ -7920,9 +7925,12 @@ function cargoStep(v, dt, holding) { // Disco: a cada quadro (o botão direito s
   L.forEach((o, i) => {
     const w = cargoW(o), rise = 14 * (1 - .45 * w / BEAM.cap), shaky = TR.warn && TR.warn.o === o;
     let tx = v.pos.x, tz = v.pos.z;
-    if (L.length > 1) { const a = TR.t * .6 + i / L.length * TAU, r = 1.8 + L.length * .5; tx += Math.cos(a) * r; tz += Math.sin(a) * r; }
-    o.x += (tx - o.x) * Math.min(1, 6 * dt); o.z += (tz - o.z) * Math.min(1, 6 * dt);
-    o.cy += clamp(v.pos.y - 4 - cargoH(o) - o.cy, -20 * dt, rise * dt); o.cvy = 0;
+    // 3 no alto (anel girando sob o disco); do 4º em diante o feixe não tem força para subir: ficam ~9 m abaixo, balançando
+    const low = i >= BEAM.top && !o.isBuilding, nT = Math.min(L.length, BEAM.top), k = low ? i - BEAM.top : i, nK = low ? L.length - BEAM.top : nT;
+    if (low || nT > 1) { const a = TR.t * (low ? .35 : .6) + k / Math.max(1, nK) * TAU + (low ? .5 : 0), r = low ? 3.2 + nK * .55 : 1.8 + nT * .5; tx += Math.cos(a) * r; tz += Math.sin(a) * r; }
+    if (low) { const s = TR.t * 1.4 + i * 1.7; tx += Math.sin(s) * 1.3; tz += Math.cos(s * .8) * 1.1; } // balanço de pêndulo
+    o.x += (tx - o.x) * Math.min(1, (low ? 2.5 : 6) * dt); o.z += (tz - o.z) * Math.min(1, (low ? 2.5 : 6) * dt);
+    o.cy += clamp(v.pos.y - 4 - cargoH(o) - (low ? 9 + Math.sin(TR.t * 1.1 + i) * .6 : 0) - o.cy, -20 * dt, rise * dt * (low ? .65 : 1)); o.cvy = 0;
     const gy = o.isBuilding ? bldGround(o) : cargoGround(o); if (o.cy < gy) o.cy = gy; // encostou no chão: pousa ainda presa ao feixe
     if (!o.isBuilding) o.rot = (o.rot ?? (o.objs && o.objs[0] ? o.objs[0].rotation.y : 0)) + dt * .8 / (1 + w / 2);
     if (shaky) { o.x += rand(-.3, .3); o.z += rand(-.3, .3); o.cy += rand(-.2, .2); }
@@ -8635,7 +8643,7 @@ function mxBaseStep(dt) {
   if (MX.dome) { const k = B.down ? Math.max(0, MX.dome.material.opacity - dt * .12) : .13 + .05 * Math.sin(G.time * 2.4); MX.dome.material.opacity = k; if (B.down && k <= 0) MX.dome.visible = false; }
   if (!B.down && mxDefsDown()) {
     B.down = true; MX.flag.def = G.time; if (M0) M0.o.locked = false; // libera as ondas 'def' e, atrás dela, a 'lift'
-    radio('Defesas da base Ossari abaixo! O campo de força caiu: Disco, segure o botão direito sobre o Mamute para erguê-lo (ele enche o feixe).'); sfx('power', 1);
+    radio('Defesas da base Ossari abaixo! O campo de força caiu: Disco, ligue o raio (clique direito) sobre o Mamute para erguê-lo (ele enche o feixe).'); sfx('power', 1);
   }
   if (M0 && !M0.delivered) {
     const sc = player && player.alive && player.kind === 'saucer' ? player : null;
@@ -9272,7 +9280,7 @@ function updateBeamHud() {
   const L = v.load || [], holding = TR.on > .5, near = holding ? 0 : beamCargoNear(v);
   if (TR.warn) { tip.style.display = ''; tip.style.color = Math.floor(G.time * 6) % 2 ? '#ff5040' : '#ffd0c0'; tip.textContent = '⚠ CARGA ESCAPANDO! Freie ou endireite o disco'; }
   else if (L.length && cargoZoneAt(v.pos.x, v.pos.z)) { tip.style.display = ''; tip.style.color = '#7dff9a'; tip.textContent = 'Na área de entrega: desça um pouco e SOLTE O BOTÃO DIREITO'; }
-  else if (near) { tip.style.display = ''; tip.style.color = '#7dffd8'; tip.textContent = 'Carga abaixo: SEGURE O BOTÃO DIREITO para erguer'; }
+  else if (near) { tip.style.display = ''; tip.style.color = '#7dffd8'; tip.textContent = 'Carga abaixo: CLIQUE O BOTÃO DIREITO para ligar o raio e erguer'; }
   else tip.style.display = 'none';
   const show = holding || L.length || near; xr.style.display = show ? '' : 'none'; if (!show) return;
   // raio X: corte vertical do cone visto de lado (eixo = direita da câmera); disco no topo, chão embaixo
@@ -9290,7 +9298,7 @@ function updateBeamHud() {
   for (const o of CARGO.items) if (o.alive && !o.carried && Math.hypot(o.x - v.pos.x, o.z - v.pos.z) < R1 * 1.6) plot(o, false);
   for (const o of L) if (!o.isBuilding) plot(o, true);
   c.font = '700 11px system-ui'; c.fillStyle = '#bff'; c.textAlign = 'left'; c.fillText('RAIO X DO FEIXE · ' + L.length + ' carga' + (L.length === 1 ? '' : 's'), 8, 14);
-  { const nAr = CARGO.falling.filter(o => o.alive && !o.carriedBy && Math.hypot(o.x - v.pos.x, o.z - v.pos.z) < R1 * 1.6).length; if (nAr) { c.fillStyle = '#ff9af4'; c.fillText(nAr + ' no ar: segure o direito embaixo para pegar', 8, 28); } }
+  { const nAr = CARGO.falling.filter(o => o.alive && !o.carriedBy && Math.hypot(o.x - v.pos.x, o.z - v.pos.z) < R1 * 1.6).length; if (nAr) { c.fillStyle = '#ff9af4'; c.fillText(nAr + ' no ar: passe embaixo com o raio ligado', 8, 28); } }
   c.textAlign = 'right'; c.fillStyle = '#9ab'; c.fillText(Math.round(Hb) + ' m', W - 8, bot - 4);
   if (TR.warn) { c.strokeStyle = Math.floor(G.time * 6) % 2 ? '#ff3020' : '#ffb0a0'; c.lineWidth = 4; c.strokeRect(2, 2, W - 4, Hc - 4); }
 }
@@ -9634,20 +9642,20 @@ const MISSIONS = [
   // recursos e de pessoas, escolta, recuperação, posição, base inimiga, interceptação e sabotagem.
   { id: 't10', title: 'O Disco', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Invasão violeta', heat: .35, dirs: 2, airDirs: 2, par: 330,
     mx: { res: { n: 4, dmin: 660, dmax: 920, kinds: ['municao'], reforcado: true, anel: 32 } }, // 17/12: 2× mais longe, contêineres reforçados de munição, anel de entrega grande
-    brief: 'Os engenheiros religaram um disco Ossari intacto: o nosso quarto veículo, feito para carregar. Um depósito com 4 contêineres reforçados de munição ficou isolado a uns 800 m da base (siga a seta azul). Passe por cima deles e segure o botão direito para erguê-los com o raio abdutor (cabem até 3 de uma vez); volte pela seta azul e solte dentro do anel verde grande na beira da base. Disco = 1, Helicóptero = 2, Tanque = 3, Torreta = 4.',
+    brief: 'Os engenheiros religaram um disco Ossari intacto: o nosso quarto veículo, feito para carregar. Um depósito com 4 contêineres reforçados de munição ficou isolado a uns 800 m da base (siga a seta azul). Passe por cima deles e clique o botão direito para ligar o raio abdutor e erguê-los (cabem até 9 de uma vez: 3 no alto e o resto pendurado embaixo); volte pela seta azul e clique de novo para soltar dentro do anel verde grande na beira da base. Disco = 1, Helicóptero = 2, Tanque = 3, Torreta = 4.',
     objectives: [{ type: 'cargo', what: 'conteiner', n: 3, label: 'Traga ao menos 3 dos 4 contêineres ao anel verde' }, { type: 'protect', min: .35, label: 'Mantenha a base acima de 35%' }],
     waves: [{ at: 25, spawn: { drone: { n: 4, far: true }, buggy: 3 }, hunt: 'saucer', msg: 'Drones e Saqueadores vindo de longe atrás do disco!' },
       { at: 'clear', delay: 10, after: 70, spawn: { fighter: 4, buggy: 3 }, msg: 'Caças Ossari: eles miram o disco carregado!' },
       { at: 'clear', delay: 10, after: 80, spawn: { crawler: 4, fighter: 3, saucer: 1 }, msg: 'Um disco Ossari quer a carga de volta!' }],
-    hints: [{ t: 2, txt: 'Disco (1): roda do mouse sobe e desce. Clique esquerdo = raio. Segure o direito sobre a carga para erguer; soltar o botão larga tudo, então desça perto do chão antes de soltar. R = onda de choque (arrasa tudo em 75 m, inclusive o que é nosso).' },
-      { t: 16, txt: 'Com 3 contêineres o feixe fica lotado: voe devagar e reto, senão um escapa. O anel verde fica na beira da base, do lado do depósito.' }] },
+    hints: [{ t: 2, txt: 'Disco (1): roda do mouse sobe e desce. Clique esquerdo = raio. Clique o direito sobre a carga para ligar o raio e erguer; clicar de novo desliga e larga tudo, então desça perto do chão antes de soltar. R = onda de choque (arrasa tudo em 75 m, inclusive o que é nosso).' },
+      { t: 16, txt: 'O feixe leva até 9 cargas: 3 sobem até o disco e o resto vai pendurado embaixo, balançando. Muito cheio, voe devagar e reto, senão uma escapa. O anel verde fica na beira da base, do lado do depósito.' }] },
   { id: 't11', title: 'Rota de Suprimentos', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Ártico âmbar', heat: .3, dirs: 1, airDirs: 1, par: 360,
     mx: { res: { n: 4, dmin: 380, dmax: 520, kinds: ['energia', 'combustivel', 'municao', 'minerio'], reforcado: true, anel: 38 }, escort: { n: 2, need: 1, dmin: 420, dmax: 560 } }, // 17/12: transporte e escolta, mais fácil
     brief: 'Um depósito avançado guarda 4 contêineres reforçados, um de cada recurso (energia, combustível, munição e minério), a uns 450 m da base: siga a seta azul, pegue com o raio abdutor e traga ao anel verde. Ao mesmo tempo, 2 caminhões saem do posto avançado pela estrada: fique por perto e limpe o caminho para pelo menos um chegar. Tudo o que você trouxer fica guardado para as próximas missões.',
     objectives: [{ type: 'cargo', what: 'conteiner', n: 3, label: 'Traga 3 dos 4 contêineres de recursos ao anel verde' }, { type: 'escort', n: 1, label: 'Escolte 1 de 2 caminhões até a base' }, { type: 'protect', min: .3, label: 'Mantenha a base acima de 30%' }],
     waves: [{ at: 40, spawn: { buggy: 3 }, near: 'route', task: 'comboio', msg: 'Saqueadores na estrada do comboio!' },
       { at: 'clear', delay: 15, after: 90, spawn: { buggy: 2, drone: { n: 2, far: true } }, hunt: 'saucer', msg: 'Drones atrás do disco carregado.' }],
-    hints: [{ t: 2, txt: 'Disco: roda do mouse sobe e desce; segure o botão direito sobre a carga. Se algo escapar do feixe, segure o direito de novo embaixo dela: dá para pegar no ar (o raio X mostra em rosa o que está caindo).' }] },
+    hints: [{ t: 2, txt: 'Disco: roda do mouse sobe e desce; clique o direito sobre a carga para ligar o raio. Se algo escapar do feixe, passe embaixo com o raio ligado: dá para pegar no ar (o raio X mostra em rosa o que está caindo).' }] },
   { id: 't12', title: 'Abrigos do Vale', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Ártico âmbar', heat: .4, dirs: 2, airDirs: 2, par: 420,
     mx: { shelters: [2, 2, 1] },
     brief: 'Três abrigos com fumaça verde guardam 15 civis em cinco cápsulas de evacuação (3 pessoas em cada). O disco ergue até 3 cápsulas por viagem; o Harpia leva uma no gancho (paire baixo em cima dela). Leve todas ao anel verde na beira da base antes que os Ossari cheguem aos abrigos. Disco = 1, Helicóptero = 2, Tanque = 3, Torreta = 4.',
@@ -9677,7 +9685,7 @@ const MISSIONS = [
     hints: [{ t: 2, txt: 'Harpia (1): limpe a área de cima; o gancho leva um contêiner por vez (paire baixo e parado). O disco (2) leva a caixa-preta e os contêineres juntos.' }] },
   { id: 't15', title: 'Mudança de Base', vehicles: ['saucer', 'tank', 'heli', 'turret'], support: 'turret', remote: true, preset: 'Crepúsculo vermelho', heat: .65, dirs: 2, airDirs: 3, par: 300,
     mx: { hill: { dmin: 150, dmax: 280 } },
-    brief: 'O radar precisa de uma posição mais alta para enxergar as matrizes. Erga o prédio do Radar com o disco (pare em cima dele e segure o botão direito), leve até o morro marcado com o anel amarelo e desça até ele encostar no chão antes de soltar. Depois segure o morro por 90 segundos: os Ossari vão tentar derrubá-lo. Disco = 1, Tanque = 2, Helicóptero = 3, Torreta = 4.',
+    brief: 'O radar precisa de uma posição mais alta para enxergar as matrizes. Erga o prédio do Radar com o disco (pare em cima dele e clique o botão direito para ligar o raio), leve até o morro marcado com o anel amarelo e desça até ele encostar no chão antes de soltar. Depois segure o morro por 90 segundos: os Ossari vão tentar derrubá-lo. Disco = 1, Tanque = 2, Helicóptero = 3, Torreta = 4.',
     objectives: [{ type: 'move', bld: 'Radar', label: 'Leve o Radar até o morro (anel amarelo)' }, { type: 'hold', t: 90, label: 'Segure o morro com o Radar de pé' }, { type: 'protect', min: .3, label: 'Mantenha a base acima de 30%' }],
     waves: [{ at: 20, spawn: { fighter: 3, drone: { n: 3, far: true } }, msg: 'Caças sondando a base.' },
       { at: 'move', delay: 4, spawn: { crawler: 4, buggy: 4, fighter: 3 }, msg: 'Eles viram o radar no morro e vêm derrubá-lo!' },
@@ -10221,7 +10229,7 @@ const GUIDES = {
   saucer: { t: 'Disco Voador Ossari', s: 'Tecnologia alienígena: raios, feixe abdutor e uma onda de choque devastadora.', rows: [
     ['W A S D', 'Voa em qualquer direção (o disco não tem frente)'], ['Roda · Espaço · C', 'Altitude'],
     ['Clique esquerdo', 'Raio perseguidor: relâmpago com vários braços que procura os inimigos perto da mira e incendeia o chão. Evolui com os abates: mais braços e mais alcance'],
-    ['Segurar clique direito', 'Raio abdutor: tubo de luz que levanta e carrega objetos (transporte); soltar larga a carga — de muito alto ela quebra'],
+    ['Clique direito', 'Raio abdutor: liga e desliga (não precisa segurar); levanta e carrega objetos; desligar larga a carga — de muito alto ela quebra'],
     ['R', 'Onda de choque: arrasa tudo em 75 m. 2 cargas, 14 s para recarregar'],
     ['CUIDADO', 'A onda fere os NOSSOS veículos e prédios por perto: use longe da base']] }
 };
