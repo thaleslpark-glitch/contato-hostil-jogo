@@ -3391,9 +3391,13 @@ function updateHalos() {
 // Combustível -> reabastece veículos (sem ele, ficam a seco); Munição -> rearme; Hangar/Centro -> reparo
 // recursos da base (como num RTS): minério e energia -> fortalecer/comprar tecnologias (futuro);
 // munição e energia -> vitais para as máquinas; combustível -> veículos. Cada prédio produz enquanto estiver de pé.
-const RES_CAP = { minerio: 2000, energia: 2000, municao: 2000, combustivel: 2000 }; // 17/12: subiu para os suprimentos de 500 valerem
+const RES_CAP = { minerio: Infinity, energia: Infinity, municao: Infinity, combustivel: Infinity }; // 17/12: sem limite (os recursos se acumulam na campanha)
 const RES_NAME = { minerio: '⛏ Minério', energia: '⚡ Energia', municao: '🎯 Munição', combustivel: '⛽ Combustível' };
 function resetResources() { G.res = { minerio: 0, energia: 150, municao: 250, combustivel: 250 }; }
+// 17/12: campanha estilo RPG — o estoque passa de uma missão para a outra (ganha com entregas e produção, gasta com técnicos, tecnologias e rearme)
+const campRes = () => G.mission && !G.mission.arcade && !G.mission.moba && !NET.on && /^t\d+$/.test(G.mission.id || '');
+function loadCampRes() { const s = store.get('ch_res', null); if (s && campRes()) G.res = Object.assign({ minerio: 0, energia: 150, municao: 250, combustivel: 250 }, s); }
+function saveCampRes() { if (campRes() && G.res) store.set('ch_res', Object.fromEntries(Object.entries(G.res).map(([k, v]) => [k, Math.max(0, Math.round(v))]))); }
 function updateResources(dt) {
   if (!G.res) resetResources();
   const r = G.res, en = baseSupply('Gerador'), mine = baseSupply('Mineração'), am = baseSupply('Munição'), fu = baseSupply('Combustível');
@@ -7753,7 +7757,7 @@ function envUngrid(o) { const c = ENV.grid.get(envKey(o.x, o.z)); if (c) { const
 function envRegrid(o) { const k = envKey(o.x, o.z); if (!ENV.grid.has(k)) ENV.grid.set(k, []); const c = ENV.grid.get(k); if (!c.includes(o)) c.push(o); }
 function cargoGrab(o, v) {
   if (o.isBuilding) { o.x = o.mesh.position.x; o.z = o.mesh.position.z; o.cy = bY(o); o.lifted = true; if (o.blob) o.blob.visible = false; }
-  else { envUngrid(o); const y0 = o.y ?? heightAt(o.x, o.z); o.offs = (o.objs || []).map(m => m.position.clone().sub(V3(o.x, y0, o.z))); o.cy = y0; }
+  else { envUngrid(o); const y0 = o.falling ? o.cy : (o.y ?? heightAt(o.x, o.z)); /* caindo: as peças estão na altura atual */ o.offs = (o.objs || []).map(m => m.position.clone().sub(V3(o.x, y0, o.z))); o.cy = y0; }
   o.cvy = 0; o.carried = true; o.carriedBy = v; o.falling = false;
   (v.load ||= []).push(o);
 }
@@ -7814,6 +7818,11 @@ function beamPick(v, dt) {
   if (L.some(o => o.isBuilding)) return;
   if ((TR.pickT = (TR.pickT || 0) - dt) > 0) return;
   const freeW = BEAM.cap - loadW(v), freeV = BEAM.slots - loadV(v), R = TR.R1; let best = null, bd = 1e9, big = null;
+  // 17/12: pega no ar o que está caindo dentro do cone do feixe (escapou ou foi solto sem querer)
+  { const gy = Math.max(heightAt(v.pos.x, v.pos.z), region.water), Hb = Math.max(4, v.pos.y - 1.6 - gy);
+    for (const o of CARGO.falling) { if (o.carriedBy || !o.alive || o.isBuilding || o.locked) continue; const dep = v.pos.y - 1.6 - o.cy; if (dep < -1) continue;
+      const rLoc = TR.R0 + (R - TR.R0) * clamp(dep, 0, Hb) / Hb, d = Math.hypot(o.x - v.pos.x, o.z - v.pos.z); if (d > rLoc + 1.5) continue;
+      if (cargoW(o) > freeW + 1e-6 || cargoV(o) > freeV) { big = o; continue; } if (d - 100 < bd) { bd = d - 100; best = o; } } } // no ar tem prioridade
   envQuery(v.pos.x, v.pos.z, R, o => { if (!CARGO_TYPES[o.type] || !o.alive || o.carried || o.falling || o.locked) return; const d = Math.hypot(o.x - v.pos.x, o.z - v.pos.z); if (d > R) return;
     if (cargoW(o) > freeW + 1e-6 || cargoV(o) > freeV) { big = o; return; } if (d < bd) { bd = d; best = o; } });
   if (best) {
@@ -9222,11 +9231,12 @@ function updateBeamHud() {
   const plot = (o, carried) => { const dx = o.x - v.pos.x, dz = o.z - v.pos.z, lat = (dx * ax + dz * az) / al, dep = v.pos.y - 1.6 - (o.cy ?? o.y ?? gy);
     const rad = Math.hypot(dx, dz), hh = clamp(dep, 0, Hb), rLoc = TR.R0 + (R1 - TR.R0) * hh / Hb, k = rad / Math.max(.1, rLoc), esc = TR.warn && TR.warn.o === o;
     const px = cx + lat * sx, py = top + clamp(dep, -2, Hb + 4) * sy, s = Math.max(5, (o.cargo === 'conteiner' ? 6 : 3.5) * sx * .5);
-    c.fillStyle = esc ? (Math.floor(G.time * 8) % 2 ? '#ff3020' : '#ffe0d0') : !carried ? 'rgba(160,200,255,.5)' : k > .8 ? '#ffc830' : '#4dff8a';
+    c.fillStyle = esc ? (Math.floor(G.time * 8) % 2 ? '#ff3020' : '#ffe0d0') : !carried && o.falling ? (Math.floor(G.time * 6) % 2 ? '#ff6af0' : '#ffd0f8') : !carried ? 'rgba(160,200,255,.5)' : k > .8 ? '#ffc830' : '#4dff8a';
     c.fillRect(px - s, py - s * .7, 2 * s, 1.4 * s); if (!carried) { c.strokeStyle = '#cfe6ff'; c.strokeRect(px - s, py - s * .7, 2 * s, 1.4 * s); } };
   for (const o of CARGO.items) if (o.alive && !o.carried && Math.hypot(o.x - v.pos.x, o.z - v.pos.z) < R1 * 1.6) plot(o, false);
   for (const o of L) if (!o.isBuilding) plot(o, true);
   c.font = '700 11px system-ui'; c.fillStyle = '#bff'; c.textAlign = 'left'; c.fillText('RAIO X DO FEIXE · ' + L.length + ' carga' + (L.length === 1 ? '' : 's'), 8, 14);
+  { const nAr = CARGO.falling.filter(o => o.alive && !o.carriedBy && Math.hypot(o.x - v.pos.x, o.z - v.pos.z) < R1 * 1.6).length; if (nAr) { c.fillStyle = '#ff9af4'; c.fillText(nAr + ' no ar: segure o direito embaixo para pegar', 8, 28); } }
   c.textAlign = 'right'; c.fillStyle = '#9ab'; c.fillText(Math.round(Hb) + ' m', W - 8, bot - 4);
   if (TR.warn) { c.strokeStyle = Math.floor(G.time * 6) % 2 ? '#ff3020' : '#ffb0a0'; c.lineWidth = 4; c.strokeRect(2, 2, W - 4, Hc - 4); }
 }
@@ -9567,7 +9577,7 @@ const MISSIONS = [
   // fases 10+ (refeitas em 13/12): o Disco é o 4º veículo (carga); o Mamute volta na 16 e entra na 17; depois Aerodeslizador,
   // Bigfoot, Buggy e Caça, até a Ofensiva Final com os 10 (teclas 1–9 e 0, na ordem da lista). Tipos novos: resgate de
   // recursos e de pessoas, escolta, recuperação, posição, base inimiga, interceptação e sabotagem.
-  { id: 't10', title: 'O Disco', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Invasão violeta', heat: .5, dirs: 2, airDirs: 2, par: 330,
+  { id: 't10', title: 'O Disco', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Invasão violeta', heat: .35, dirs: 2, airDirs: 2, par: 330,
     mx: { res: { n: 4, dmin: 660, dmax: 920, kinds: ['municao'], reforcado: true, anel: 32 } }, // 17/12: 2× mais longe, contêineres reforçados de munição, anel de entrega grande
     brief: 'Os engenheiros religaram um disco Ossari intacto: o nosso quarto veículo, feito para carregar. Um depósito com 4 contêineres reforçados de munição ficou isolado a uns 800 m da base (siga a seta azul). Passe por cima deles e segure o botão direito para erguê-los com o raio abdutor (cabem até 3 de uma vez); volte pela seta azul e solte dentro do anel verde grande na beira da base. Disco = 1, Helicóptero = 2, Tanque = 3, Torreta = 4.',
     objectives: [{ type: 'cargo', what: 'conteiner', n: 3, label: 'Traga ao menos 3 dos 4 contêineres ao anel verde' }, { type: 'protect', min: .35, label: 'Mantenha a base acima de 35%' }],
@@ -9576,12 +9586,14 @@ const MISSIONS = [
       { at: 'clear', delay: 10, after: 80, spawn: { crawler: 4, fighter: 3, saucer: 1 }, msg: 'Um disco Ossari quer a carga de volta!' }],
     hints: [{ t: 2, txt: 'Disco (1): roda do mouse sobe e desce. Clique esquerdo = raio. Segure o direito sobre a carga para erguer; soltar o botão larga tudo, então desça perto do chão antes de soltar. R = onda de choque (arrasa tudo em 75 m, inclusive o que é nosso).' },
       { t: 16, txt: 'Com 3 contêineres o feixe fica lotado: voe devagar e reto, senão um escapa. O anel verde fica na beira da base, do lado do depósito.' }] },
-  { id: 't11', title: 'Desafios do Disco', vehicles: ['saucer', 'turret'], support: 'turret', remote: true, preset: 'Ártico âmbar', heat: .2, dirs: 1, airDirs: 1, trials: true, par: 420,
-    brief: 'Treino livre com o disco Ossari. Três desafios: o circuito de anéis (passe pelo vão dos arcos de pedra, por cima da torre de rádio e rente à nave caída; o cronômetro começa no primeiro anel), a entrega de precisão (pegue as caixas no depósito ao lado do heliponto com o raio e largue no centro dos alvos vermelhos: quanto mais perto, mais estrelas) e a abdução (suba acima dos drones e segure o raio até eles chegarem ao disco).',
-    objectives: [{ type: 'reach', air: true, label: 'Circuito: passe por todos os anéis', pts: [[0, 0, 20]] }, { type: 'drop', n: 3, label: 'Entrega de precisão nos 3 alvos' }, { type: 'abduct', n: 6, label: 'Abduza 6 drones com o raio' }],
-    waves: [{ at: 4, spawn: { drone: { n: 6, dive: 999, r: [160, 300], alt: [16, 34] } }, msg: 'Drones-alvo pairando. Fique ACIMA deles e segure o botão direito.' }],
-    hints: [{ t: 3, txt: 'Disco: roda do mouse sobe e desce. Raio abdutor = botão direito (ou E). Largue as caixas baixo e parado sobre o centro do alvo.' }] },
-  { id: 't12', title: 'Abrigos do Vale', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Ártico âmbar', heat: .55, dirs: 2, airDirs: 2, par: 420,
+  { id: 't11', title: 'Rota de Suprimentos', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Ártico âmbar', heat: .3, dirs: 1, airDirs: 1, par: 360,
+    mx: { res: { n: 4, dmin: 380, dmax: 520, kinds: ['energia', 'combustivel', 'municao', 'minerio'], reforcado: true, anel: 38 }, escort: { n: 2, need: 1, dmin: 420, dmax: 560 } }, // 17/12: transporte e escolta, mais fácil
+    brief: 'Um depósito avançado guarda 4 contêineres reforçados, um de cada recurso (energia, combustível, munição e minério), a uns 450 m da base: siga a seta azul, pegue com o raio abdutor e traga ao anel verde. Ao mesmo tempo, 2 caminhões saem do posto avançado pela estrada: fique por perto e limpe o caminho para pelo menos um chegar. Tudo o que você trouxer fica guardado para as próximas missões.',
+    objectives: [{ type: 'cargo', what: 'conteiner', n: 3, label: 'Traga 3 dos 4 contêineres de recursos ao anel verde' }, { type: 'escort', n: 1, label: 'Escolte 1 de 2 caminhões até a base' }, { type: 'protect', min: .3, label: 'Mantenha a base acima de 30%' }],
+    waves: [{ at: 40, spawn: { buggy: 3 }, near: 'route', task: 'comboio', msg: 'Saqueadores na estrada do comboio!' },
+      { at: 'clear', delay: 15, after: 90, spawn: { buggy: 2, drone: { n: 2, far: true } }, hunt: 'saucer', msg: 'Drones atrás do disco carregado.' }],
+    hints: [{ t: 2, txt: 'Disco: roda do mouse sobe e desce; segure o botão direito sobre a carga. Se algo escapar do feixe, segure o direito de novo embaixo dela: dá para pegar no ar (o raio X mostra em rosa o que está caindo).' }] },
+  { id: 't12', title: 'Abrigos do Vale', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Ártico âmbar', heat: .4, dirs: 2, airDirs: 2, par: 420,
     mx: { shelters: [2, 2, 1] },
     brief: 'Três abrigos com fumaça verde guardam 15 civis em cinco cápsulas de evacuação (3 pessoas em cada). O disco ergue até 3 cápsulas por viagem; o Harpia leva uma no gancho (paire baixo em cima dela). Leve todas ao anel verde na beira da base antes que os Ossari cheguem aos abrigos. Disco = 1, Helicóptero = 2, Tanque = 3, Torreta = 4.',
     objectives: [{ type: 'people', n: 12, label: 'Salve ao menos 12 dos 15 civis' }, { type: 'protect', min: .3, label: 'Mantenha a base acima de 30%' }],
@@ -9786,7 +9798,7 @@ function startMission(m, arcadeVeh) {
   setupRing();
   lockPointer();
   showGuide(player.kind);
-  resetResources(); G.tech = {}; if (TECH.el) { TECH.open = false; TECH.el.style.display = 'none'; } hideBanner(); clearRepairs(); G.crashFail = null; G.rotorMsgT = 0; G.techs = 1; G.supOn = {}; G.failReason = ''; G.bossFloorMsg = false; G.coverBase = undefined; G.waveRot = 0; G.wavePincer = false; G.waveGround = undefined; // começa com 1 técnico
+  resetResources(); loadCampRes(); G.tech = {}; if (TECH.el) { TECH.open = false; TECH.el.style.display = 'none'; } hideBanner(); clearRepairs(); G.crashFail = null; G.rotorMsgT = 0; G.techs = 1; G.supOn = {}; G.failReason = ''; G.bossFloorMsg = false; G.coverBase = undefined; G.waveRot = 0; G.wavePincer = false; G.waveGround = undefined; // começa com 1 técnico
   RESC.on = false;
   try { mxSetup(m); } catch (err) { console.error('[missões] mxSetup', err); }
   try { if (!m.arcade && !m.moba && (m.vehicles || []).includes('saucer')) supplyScatter(); } catch (err) { console.error('[missões] suprimentos', err); }
@@ -10112,6 +10124,7 @@ function logBalance(win) {
   const H = store.get('ch_balance') || []; H.push(row); store.set('ch_balance', H.slice(-100)); console.log('[equilíbrio]', row);
 }
 function endMission(win) {
+  try { saveCampRes(); } catch (e) { }
   if (NET.on) netEnd(win);
   const m0moba = !!(G.mission && G.mission.moba); if (!NET.on) { logBalance(win); G.lastWin = !!win; if (!m0moba) { updateSkillProfile(); commanderLearn(!win); } }
   G.state = 'result'; G.bannerFail = false; beamOff(); wearSave();
