@@ -143,7 +143,7 @@ export const suportado = () => !!(window.RTCPeerConnection && window.isSecureCon
 function quadroLigado() { if (!Qd) { Qd = quadro(n => { R.servidores = n; R.aoServidor(n); pergunta(); presenca(); }); Qd.assina('on', viuAlguem); Qd.assina('quem', responde); } return Qd; }
 function anotaSala(a) { // aviso de sala vindo de fora: só entra o que tem a forma certa
   if (!a || typeof a !== 'object' || !/^[A-Z2-9]{5}$/.test(a.id) || typeof a.pk !== 'string' || a.pk.length > 120) return null;
-  return { id: a.id, pk: a.pk, nome: limpo(a.nome, 28) || 'Sala', dono: limpo(a.dono, 16) || '?', modo: ['coop', 'moba', 'moba3', 'moba4'].includes(a.modo) ? a.modo : 'coop', missao: limpo(a.missao, 8), mapa: limpo(a.mapa, 12), n: Math.min(6, +a.n || 1), max: Math.max(2, Math.min(6, Math.round(+a.max) || 2)), jogando: !!a.jogando, t: Date.now() };
+  return { id: a.id, pk: a.pk, nome: limpo(a.nome, 28) || 'Sala', dono: limpo(a.dono, 16) || '?', modo: ['coop', 'moba', 'moba2', 'moba3', 'moba4', 'moba5'].includes(a.modo) ? a.modo : 'coop', missao: limpo(a.missao, 8), mapa: limpo(a.mapa, 12), n: Math.min(6, +a.n || 1), max: Math.max(2, Math.min(6, Math.round(+a.max) || 2)), jogando: !!a.jogando, t: Date.now() };
 }
 export function abreLista() {
   quadroLigado().assina('salas', a => { if (a && a.fim && typeof a.id === 'string') { R.salas.delete(a.id); R.aoLista(); return; } const s = anotaSala(a); if (!s || (R.salas.size > 200 && !R.salas.has(s.id))) return; R.salas.set(s.id, s); R.aoLista(); });
@@ -193,7 +193,7 @@ function tira(id, como) {
 export function expulsa(id) { const c = conv.get(id); if (!R.dono || !c) return; c.L.ev({ k: 'fora', txt: 'O dono da sala retirou você.' }); setTimeout(() => tira(id, 'fora'), 300); }
 function ajusta(j, x) { // escolha do jogador na sala de espera (vale para o convidado e para o dono)
   if (VEIC_REDE.includes(x.veic) && R.sala.veics.includes(x.veic)) j.veic = x.veic;
-  if (x.eq === 'A' || (!j.dono && ((x.eq === 'B' && /^moba3?$/.test(R.sala.modo)) || (x.eq === 'C' && R.sala.modo === 'moba3')) && R.sala.jog.filter(q => q !== j && q.eq === x.eq).length < (R.sala.modo === 'moba' ? 3 : 2))) j.eq = x.eq; // o dono fica sempre na A: é o PC dele que roda a partida
+  if (!j.dono && eqOk(x.eq) && R.sala.jog.filter(q => q !== j && q.eq === x.eq).length < eqLim(x.eq)) j.eq = x.eq; // o dono fica sempre na A: é o PC dele que roda a partida
   if (typeof x.pronto === 'boolean' && !j.dono) j.pronto = x.pronto;
 }
 function doConvidado(c, x) {
@@ -208,8 +208,12 @@ function bate() { const t = performance.now(); for (const c of conv.values()) if
 function diz(de, txt) { if (!txt) return; for (const c of conv.values()) if (c.dentro) c.L.ev({ k: 'fala', de, txt }); R.aoConversa(de, txt); }
 export function fala(txt) { txt = limpo(txt, 160); if (!txt || !R.sala) return; if (R.dono) diz(R.sala.jog[0].nick, txt); else if (host) host.ev({ k: 'fala', txt }); }
 export function escolhe(x) { if (!R.sala) return; if (R.dono) { ajusta(R.sala.jog[0], x); espalha(); } else if (host) host.ev({ k: 'eu', ...x }); }
-function equipe(j) { const T = R.sala.modo === 'moba' ? ['A', 'B'] : R.sala.modo === 'moba3' ? ['A', 'B', 'C'] : ['A'], n = t => R.sala.jog.filter(q => q !== j && q.eq === t).length; j.eq = j.dono ? 'A' : T.reduce((a, b) => n(b) < n(a) ? b : a); } // entra na equipe com menos gente
-export function mudaSala(x) { if (!R.dono || !R.sala || R.jogando) return; const m0 = R.sala.modo; Object.assign(R.sala, x); const s = R.sala, lim = s.modo === 'coop' || s.modo === 'moba4' ? 4 : 6; s.max = Math.max(s.jog.length, 2, Math.min(lim, s.max)); if (s.modo !== m0) { for (const j of s.jog) j.eq = ''; for (const j of s.jog) equipe(j); } for (const j of R.sala.jog) { if (!j.dono) j.pronto = false; if (!R.sala.veics.includes(j.veic)) j.veic = R.sala.veics[0]; } espalha(); anuncia(); }
+// equipes por modo (17/12: moba2 = 2 contra 2; moba5 = fortaleza, 3 atacam e 2 defendem)
+const EQUIPES = { moba: ['A', 'B'], moba2: ['A', 'B'], moba5: ['A', 'B'], moba3: ['A', 'B', 'C'] };
+function eqOk(e) { return (EQUIPES[R.sala.modo] || ['A']).includes(e); }
+function eqLim(e) { const m = R.sala.modo; return m === 'moba' ? 3 : m === 'moba5' ? (e === 'A' ? 3 : 2) : m === 'coop' || m === 'moba4' ? 4 : 2; }
+function equipe(j) { const T = EQUIPES[R.sala.modo] || ['A'], n = t => R.sala.jog.filter(q => q !== j && q.eq === t).length; j.eq = j.dono ? 'A' : T.reduce((a, b) => n(b) / eqLim(b) < n(a) / eqLim(a) ? b : a); } // entra na equipe com menos gente
+export function mudaSala(x) { if (!R.dono || !R.sala || R.jogando) return; const m0 = R.sala.modo; Object.assign(R.sala, x); const s = R.sala, lim = s.modo === 'coop' || s.modo === 'moba4' || s.modo === 'moba2' ? 4 : s.modo === 'moba5' ? 5 : 6; s.max = Math.max(s.jog.length, 2, Math.min(lim, s.max)); if (s.modo !== m0) { for (const j of s.jog) j.eq = ''; for (const j of s.jog) equipe(j); } for (const j of R.sala.jog) { if (!j.dono) j.pronto = false; if (!R.sala.veics.includes(j.veic)) j.veic = R.sala.veics[0]; } espalha(); anuncia(); }
 export function partida(on) { R.jogando = on; if (R.dono) { for (const j of R.sala ? R.sala.jog : []) if (!j.dono) j.pronto = false; anuncia(); } presenca(); }
 
 // entrar por código (a lista usa o mesmo caminho): espera o anúncio da sala, manda a oferta cifrada e aguarda a resposta

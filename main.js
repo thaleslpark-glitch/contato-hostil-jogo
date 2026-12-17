@@ -1324,13 +1324,30 @@ function hostile(a, b) { a = a || 'A'; b = b || 'A'; return a !== b && (!TEAM.on
 const tmB = b => b.team || 'A'; // prédio sem equipe é da base A
 const tmE = e => e.lane ? e.lane.team : e.team || 'B'; // Ossari das missões e torretas sem equipe são da B
 const baseOf = t => XBASES.find(T => T.team === t && T.on) || null;
+// 17/12: pista de voo dos caças (missão 10 em diante), ao norte da base, de oeste para leste
+var RW = { on: false, z: 150, x0: -210, x1: 210, w: 26 };
+const onRunway = (x, z) => RW.on && x > RW.x0 - 5 && x < RW.x1 + 5 && Math.abs(z - RW.z) < RW.w / 2 + 3;
+function buildRunway() {
+  if (!RW.on) return;
+  const L = RW.x1 - RW.x0, cx = (RW.x0 + RW.x1) / 2, y = region.baseH + .07, g = new THREE.Group();
+  const asf = new THREE.MeshStandardMaterial({ color: '#2c2f33', roughness: .92, metalness: .05 }), wh = new THREE.MeshStandardMaterial({ color: '#e8e8e0', roughness: .6, emissive: '#555', emissiveIntensity: .3 });
+  const lamp = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.9, .9) }), lampV = new THREE.MeshBasicMaterial({ color: new THREE.Color(.6, 2.4, .9) });
+  const pl = new THREE.Mesh(new THREE.PlaneGeometry(L, RW.w), asf); pl.rotation.x = -Math.PI / 2; pl.position.set(cx, y, RW.z); pl.receiveShadow = true; g.add(pl);
+  for (let x = RW.x0 + 30; x < RW.x1 - 30; x += 24) g.add(box(12, .04, .7, wh, x, y + .02, RW.z)); // faixa central tracejada
+  for (const s of [-1, 1]) g.add(box(L, .04, .5, wh, cx, y + .02, RW.z + s * (RW.w / 2 - 1.2))); // bordas
+  for (const xe of [RW.x0 + 8, RW.x1 - 8]) for (let i = -4; i <= 4; i++) if (i) g.add(box(9, .04, 1.2, wh, xe, y + .02, RW.z + i * 2.6)); // cabeceiras
+  for (let x = RW.x0; x <= RW.x1; x += 30) for (const s of [-1, 1]) g.add(box(.6, .5, .6, x === RW.x0 || x + 30 > RW.x1 ? lampV : lamp, x, y + .25, RW.z + s * (RW.w / 2 + 1.5))); // balizas (sem luz real)
+  world.add(g);
+  for (let x = RW.x0 - 10; x <= RW.x1 + 10; x += 8) envQuery(x, RW.z, RW.w / 2 + 14, o => { if (!o.cargo) hideEnv(o); }); // tira barricadas, árvores e pedras de cima da pista
+}
 function heightAt(x, z) {
   const R = region, d = Math.hypot(x, z);
   let h = (fbm(x * .0028, z * .0028, 5) - .47) * R.amp;
   const m = fbm(x * .0011 + 31.7, z * .0011 - 12.3, 4);
   h += Math.pow(Math.max(0, m - .35), 2) * R.mount * 4;
   h += smooth(820, 1150, d) * 260;
-  const out = lerp(R.baseH, h, smooth(116, 215, d)); // relevo começa logo depois das barricadas
+  let out = lerp(R.baseH, h, smooth(116, 215, d)); // relevo começa logo depois das barricadas
+  if (RW.on) { const ex = Math.max(RW.x0 - x, 0, x - RW.x1), ez = Math.max(Math.abs(z - RW.z) - RW.w / 2, 0), dr = Math.hypot(ex, ez); if (dr < 60) out = lerp(R.baseH, out, smooth(10, 60, dr)); } // 17/12: pista do caça plana
   if (!BASE_B.on) return out;
   for (const T of XBASES) { if (!T.on) continue; const db = Math.hypot(x - T.x, z - T.z); // MOBA: platô de cada base da IA, igual ao da base A
     if (db < 215) return lerp(R.baseH, out, smooth(116, 215, db)); }
@@ -1400,7 +1417,8 @@ function buildWorld(R) {
   buildRamps(R); // saltos para o Bigfoot (depois da base, para não cair em cima dos prédios)
   buildLandmarks(R); // torre com farol, nave caída, arcos de pedra e a rota de batalha
   // buildVillage(R); — removida a pedido: sem casinhas no meio do mapa
-  if (LANE.want) buildLane(R); // MOBA (fase de testes): pista com luzinhas até o local da base inimiga
+  buildRunway(); // pista do caça (missão 10+)
+  if (LANE.want) { buildLane(R); if (LANE.on) buildLaneRamps(R); } // MOBA: pista com luzinhas até a base inimiga; rampas nela
   baseLodBuild();
 }
 // MOBA: cada base tem ~450 peças pequenas (barricadas, caixas e caminhões, ~2 chamadas de desenho cada; medido: a base B
@@ -1494,8 +1512,7 @@ function destroyEnv(o, from, crush) {
       debris.push({ m: d, v: _a.clone().multiplyScalar(rand(4, 10)), w: V3(rand(-5, 5), rand(-5, 5), rand(-5, 5)), life: rand(3, 6), burn: false }); scene.add(d);
     }
   } else {
-    for (let i = 0; i < 22 * k; i++) SMOKE.spawn(o.x + rand(-2, 2), o.y + o.h * rand(.5, 1.1), o.z + rand(-2, 2), rand(-4, 4), rand(-1, 3), rand(-4, 4), rand(1, 2.2), .6, 1.8, .16, .32, .1, .2, .3, .12, .9, 1.4, 4);
-    // tronco tomba na direção do impacto
+    // tronco tomba (17/12: sem nuvem de fumaça — árvore cai, não explode) na direção do impacto
     const log = mesh(new THREE.CylinderGeometry(.2 * o.s, .3 * o.s, o.h, 6), M.trunk); log.castShadow = true;
     const pivot = new THREE.Group(); pivot.position.set(o.x, o.y, o.z); log.position.y = o.h / 2; pivot.add(log);
     const crown = new THREE.Mesh(crownGeo(o.kind || 'round'), M.leafV); crown.scale.setScalar(o.s); crown.castShadow = true; crown.visible = !o.bare; pivot.add(crown);
@@ -1601,6 +1618,7 @@ function scatter(R) {
 // rampa de sucata (estilo Mad Max): chapas enferrujadas sobre laterais de ferro, faixa amarela e preta na borda, pneus velhos no pé.
 // O chão das rodas é groundAt = max(relevo, rampa). Cada rampa fica num lugar com embalo plano antes e pouso em descida (salto simulado).
 const RAMPS = [];
+const RAMP_GUIA = new Set(['cargo', 'zona', 'baseB', 'aliancas', 'alianca', 'tree', 'sabotage', 'rock', 'reach', 'people', 'pedido', 'move', 'killdef', 'escort', 'drop', 'baterias']); // missões de ir até algum lugar
 const RAMP_MATS = ['#7a5236', '#6a5a4a', '#8a6440', '#5a4c40'].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: .85, metalness: .35 }));
 const RAMP_SIDE = new THREE.MeshStandardMaterial({ color: '#3d3733', roughness: .8, metalness: .5, side: THREE.DoubleSide });
 let RAMP_STRIPE = null;
@@ -1644,10 +1662,43 @@ function addRamp(sx, sz, fx, fz, L, W, H, rnd) {
   for (let t = -45; t <= L + 50; t += 6) envQuery(sx + fx * t, sz + fz * t, W * .8, o => { if (o.prop || !o.alive) return; o.alive = false; for (const [m, i] of o.parts) { m.setMatrixAt(i, ZERO); m.instanceMatrix.needsUpdate = true; } });
   return r;
 }
+// 17/12: as rampas guiam o caminho (rotas que saem da base, pistas do MOBA) e ficam de propósito na frente de rios e lagos,
+// para o salto passar por cima da água. Salto simulado a 24 m/s; o pouso tem que ser seco e depois da água.
+function rampJump(R, sx, sz, fx, fz, L, H) {
+  const h0 = heightAt(sx, sz), hl = heightAt(sx + fx * L, sz + fz * L), lipY = hl + H, ang = Math.atan2(lipY - h0, L); let vy = 24 * Math.sin(ang), px = 0, py = lipY; const vx = 24 * Math.cos(ang);
+  for (let st = 0; st < 90; st++) { px += vx * .05; vy -= 13 * .05; py += vy * .05; const gx = sx + fx * (L + px), gz = sz + fz * (L + px), gh = heightAt(gx, gz);
+    if (py <= gh) return { dist: px, wet: gh < R.water + .5, slope: (heightAt(gx + fx * 3, gz + fz * 3) - heightAt(gx - fx * 3, gz - fz * 3)) / 6 }; }
+  return null;
+}
+function rampRunOk(R, sx, sz, fx, fz, L) { const h0 = heightAt(sx, sz); if (h0 < R.water + 1.5) return false;
+  for (let t = 5; t <= 45; t += 5) { const hx = heightAt(sx - fx * t, sz - fz * t); if (hx < R.water + 1.5 || Math.abs(hx - h0) > 3 + t * .06) return false; }
+  return Math.abs(heightAt(sx + fx * L, sz + fz * L) - h0) <= 2.5; }
+function rampFree(sx, sz, gap) { return !nearBaseB(sx, sz, 245) && !(RW.on && sx > RW.x0 - 40 && sx < RW.x1 + 40 && Math.abs(sz - RW.z) < 70) && Math.hypot(sx, sz) > 150 && !RAMPS.some(r => Math.hypot(r.sx - sx, r.sz - sz) < (gap || 110)) && !buildings.some(b => Math.hypot(b.pos.x - sx, b.pos.z - sz) < b.radius + 35); }
+// anda por uma rota (pontos {x,z}); onde ela passa do seco para a água, tenta uma rampa antes da margem mirando o outro lado
+function rampsOverWater(R, route, rnd, max) {
+  const wet = p => heightAt(p.x, p.z) < R.water + .5; let n = 0;
+  for (let i = 1; i < route.length && n < max; i++) { if (wet(route[i - 1]) || !wet(route[i])) continue;
+    const a = route[i - 1], b = route[Math.min(route.length - 1, i + 3)], fl = Math.hypot(b.x - a.x, b.z - a.z) || 1, fx = (b.x - a.x) / fl, fz = (b.z - a.z) / fl;
+    let gap = 0; while (gap < 90 && heightAt(a.x + fx * gap, a.z + fz * gap) < R.water + .5 || gap < 3) gap += 2; // largura da água nessa direção
+    if (gap >= 90) continue; let ok = false;
+    for (const [L, W, H] of [[16, 8, 5.2], [18, 9, 7]]) { if (ok) break;
+      for (let back = 4; back <= 16 && !ok; back += 4) { const sx = a.x - fx * (L + back), sz = a.z - fz * (L + back);
+        if (!rampFree(sx, sz, 70) || !rampRunOk(R, sx, sz, fx, fz, L)) continue;
+        const land = rampJump(R, sx, sz, fx, fz, L, H); if (!land || land.wet || L + land.dist < L + back + gap + 4) continue;
+        const rp = addRamp(sx, sz, fx, fz, L, W, H, rnd); rp.agua = true; ok = true; n++; }
+    }
+    while (i < route.length - 1 && wet(route[i])) i++; // pula o resto dessa água
+  }
+  return n;
+}
 function buildRamps(R) {
   RAMPS.length = 0;
+  if (LANE.want) return; // MOBA: as rampas vão nas pistas (buildLaneRamps, depois da pista)
   const rnd = mulberry(R.seed * 313 + 5); let tries = 0;
-  while (RAMPS.length < 12 && tries++ < 700) {
+  for (let k = 0; k < 16 && RAMPS.length < 6; k++) { const az = k / 16 * TAU + rnd() * .2, route = []; // rotas que saem da base para todos os lados
+    for (let d = 150; d <= 950; d += 5) route.push({ x: Math.sin(az) * d, z: Math.cos(az) * d });
+    rampsOverWater(R, route, rnd, 2); }
+  while (RAMPS.length < 9 && tries++ < 700) {
     const az = rnd() * TAU, d = 190 + rnd() * 560, sx = Math.sin(az) * d, sz = Math.cos(az) * d;
     const h0 = heightAt(sx, sz); if (h0 < R.water + 2.5) continue;
     if (nearBaseB(sx, sz, 245)) continue; // MOBA: nada de rampa no platô da base B
@@ -1670,6 +1721,15 @@ function buildRamps(R) {
     }
     if (best) addRamp(sx, sz, best.fx, best.fz, L, W, H, rnd);
   }
+}
+function buildLaneRamps(R) {
+  const rnd = mulberry(R.seed * 517 + 9);
+  for (const pa of LANE.paths) { const P = pa.pts.filter((_, i) => i % 3 === 0); rampsOverWater(R, P, rnd, 1); // poucas (17/12): só o necessário para guiar
+    for (const fr of [1 / 3, 2 / 3]) { const i0 = Math.round(P.length * fr); for (let i = i0; i < Math.min(P.length - 6, i0 + 25); i += 5) { let put = false; const a = P[i], b = P[i + 5], fl = Math.hypot(b.x - a.x, b.z - a.z) || 1, fx = (b.x - a.x) / fl, fz = (b.z - a.z) / fl;
+      for (const sd of [1, -1]) { const sx = a.x - fz * sd * 11, sz = a.z + fx * sd * 11; // na borda, para não fechar a pista
+        if (!rampFree(sx, sz, 150) || !rampRunOk(R, sx, sz, fx, fz, 11)) continue; const land = rampJump(R, sx, sz, fx, fz, 11, 3.2); if (!land || land.wet || land.dist < 14) continue;
+        addRamp(sx, sz, fx, fz, 11, 6.5, 3.2, rnd); put = true; break; }
+      if (put) break; } } }
 }
 function rampSplash(at, r, dmg) {
   if (NET.ghost) return;
@@ -2100,7 +2160,13 @@ function lanePlan(R) {
   cost.set(cost0);
   const lanes = sol ? specs.map((sp, n) => sol.got[n] && { e: sp.e, be: sp.be, path: sol.got[n].path, wall: sol.W }).filter(Boolean) : [best];
   if (lanes.length < specs.length) console.warn('[MOBA] só ' + lanes.length + ' de ' + specs.length + ' pistas couberam separadas umas das outras');
-  LANE.W = sol && sol.W; return { e: best.e, site: BASE_B, lanes };
+  // TRAVESSAS (17/12): 4 jogadores = só as 2 laterais, ligadas por uma travessa no meio do campo (com torre neutra);
+  // 6 jogadores = as 3 pistas, com 2 travessas ligando o meio de cada lateral ao meio da pista central
+  const travs = [];
+  if (lanes.length === 3 && (LANE.duo || LANE.cruz)) { const mid = l => l.path[l.path.length >> 1];
+    for (const [a, b] of LANE.duo ? [[1, 2]] : [[0, 1], [0, 2]]) { const pa = mid(lanes[a]), pb = mid(lanes[b]), res = astar(pa[0], pa[1], pb[0], pb[1]); if (res) travs.push(res.path); }
+    if (LANE.duo) lanes.splice(0, 1); }
+  LANE.W = sol && sol.W; return { e: best.e, site: BASE_B, lanes, travs };
 }
 // MOBA de alianças: uma pista da A para cada base (pela saída da A virada para ela) e o anel entre bases vizinhas (B–C, C–D),
 // pelas saídas viradas uma para a outra. Traçadas em ordem; cada pista vira parede (45 m) para as seguintes: nenhuma cruza.
@@ -2132,7 +2198,7 @@ function lanePlan4(astar, cost, C, E, N) {
 function laneClear() {
   for (const k of ['posts', 'bulbs']) if (LANE[k]) { if (LANE[k].parent) LANE[k].parent.remove(LANE[k]); LANE[k].dispose(); LANE[k] = null; }
   if (LANE.stars) { if (LANE.stars.parent) LANE.stars.parent.remove(LANE.stars); LANE.stars.geometry.dispose(); LANE.stars = null; }
-  LANE.on = false; LANE.lights = []; LANE.paths = []; LANE.pts = []; LANE.site = null; LANE.len = 0;
+  LANE.on = false; LANE.lights = []; LANE.paths = []; LANE.travs = []; LANE.pts = []; LANE.site = null; LANE.len = 0;
 }
 function buildLane(R) {
   laneClear();
@@ -2165,6 +2231,16 @@ function buildLane(R) {
   }
   laneCor(paths, site).forEach((c, i) => { const pa = paths[i]; pa.nome = c.nome; pa.hex = c.hex; pa.cor = new THREE.Color(c.hex); pa.luz = c.luz; });
   for (const o of lights) { o.col = paths[o.pa].cor; o.luz = paths[o.pa].luz; }
+  LANE.travs = []; const travCor = new THREE.Color(LANE_CORES[3].hex);
+  for (const tp of plan.travs || []) { let P = tp.filter((p, i) => i === 0 || i % 3 === 0 || i === tp.length - 1);
+    for (let it = 0; it < 3; it++) { const Q = [P[0]]; for (let i = 0; i < P.length - 1; i++) { const a = P[i], b = P[i + 1]; Q.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]); } Q.push(P[P.length - 1]); P = Q; }
+    const tps = [{ x: P[0][0], z: P[0][1] }]; let acc = 0, nx = 2; for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1e-6) continue; while (nx <= acc + L) { const u = (nx - acc) / L; tps.push({ x: a[0] + (b[0] - a[0]) * u, z: a[1] + (b[1] - a[1]) * u }); nx += 2; } acc += L; }
+    LANE.travs.push({ pts: tps, len: acc });
+    for (let s = 0; s <= acc; s += LANE_STEP * 1.4) { const i = Math.min(tps.length - 1, Math.round(s / 2)), p = tps[i], pa = tps[Math.max(0, i - 2)], pb = tps[Math.min(tps.length - 1, i + 2)]; let tx = pb.x - pa.x, tz = pb.z - pa.z; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+      for (const sd of [-1, 1]) { const x = p.x - tz * 11 * sd, z = p.z + tx * 11 * sd, gy = heightAt(x, z); if (gy < R.water + .4) continue;
+        if (paths.some(Q => Q.pts.some((q, k) => k % 4 === 0 && Math.hypot(q.x - x, q.z - z) < LANE.halfW + 6))) continue; // não invade a pista
+        lights.push({ x, y: gy, z, ph: s / LANE_WAVE, T: LANE_T, col: travCor, luz: 1 }); } }
+    for (let i = 0; i < tps.length; i += 2) envQuery(tps[i].x, tps[i].z, 13, o => { if (!o.prop) hideEnv(o); }); }
   if (LANE.hub) { const hc = { A: new THREE.Color(LANE_CORES[0].hex), B: new THREE.Color(LANE_CORES[1].hex), C: new THREE.Color(LANE_CORES[2].hex) }, lu = { A: 2.2, B: 1.25, C: 1 }, fica = []; // tronco na cor da base dona; luz repetida ou no meio do cruzamento sai
     for (const o of lights) { if (fica.some(q => Math.hypot(q.x - o.x, q.z - o.z) < 7)) continue; if (paths.some((P, i) => i !== o.pa && P.pts.some(p => Math.hypot(p.x - o.x, p.z - o.z) < LANE.halfW - 3))) continue;
       const t = [['A', 0, 0], ['B', BASE_B.x, BASE_B.z], ['C', BASE_C.x, BASE_C.z]].sort((a, b) => Math.hypot(a[1] - o.x, a[2] - o.z) - Math.hypot(b[1] - o.x, b[2] - o.z))[0][0]; o.col = hc[t]; o.luz = lu[t]; fica.push(o); } lights.length = 0; lights.push(...fica); }
@@ -2250,7 +2326,7 @@ const LW_FINAL = 20, LW_EVERY = 26, LW_MAX = 36, LW_UNIT = {
   light: { hp: 50, spd: 9, range: 60, dmg: 5, rate: .55, vel: 230, r: 2.6, ouro: 8 },
   heavy: { hp: 150, spd: 6.5, range: 105, dmg: 26, rate: 2.4, splash: 5, lob: true, r: 3.8, ouro: 20 },
   // superunidades (sup) e pilotos-robô: ek = tipo na lista de inimigos, air = altura de voo
-  mam: { hp: 1100, spd: 5.5, range: 125, dmg: 60, rate: 2.6, splash: 8, lob: true, r: 5.4, ek: 'mamute', nome: 'Tanque pesado', ouro: 120, sup: true },
+  mam: { hp: 1100, spd: 5.5, range: 125, dmg: 60, rate: 2.6, splash: 8, lob: true, r: 5.4, ek: 'mamute', nome: 'Mamute', ouro: 120, sup: true },
   har: { hp: 620, spd: 10, range: 135, dmg: 10, rate: .3, vel: 260, r: 5, air: 38, ek: 'harpia', nome: 'Helicóptero pesado', ouro: 120, sup: true },
   pt: { hp: 1300, spd: 12, range: 130, dmg: 44, rate: 1, splash: 3, vel: 220, r: 4.6, ek: 'ptank', nome: 'Tanque', ouro: 90 },
   pb: { hp: 1350, spd: 13, range: 128, dmg: 58, rate: 1.7, splash: 5, lob: true, r: 3.8, ek: 'pbig', nome: 'Bigfoot', ouro: 90 },
@@ -2323,6 +2399,8 @@ function lwSetup(m) {
     const ss = [35]; if (P.len >= 300) ss.push(Math.min(140, P.len * .3));
     for (const t of [P.ta || 'A', P.tb || 'B']) { if (LANE.hub && feitas.has(t)) continue; feitas.add(t); ss.forEach((s, i) => { const side = i % 2 ? -1 : 1, ini = t === (P.ta || 'A'); lwTower(t, P, ini ? s : P.len - s, ini ? side : -side); }); }
   }
+  if (LANE.fort) for (const P of LANE.paths) lwTower('B', P, P.len - Math.min(230, P.len * .45), 1); // FORTALEZA (3 contra 2): a defesa tem 3 torres por pista
+  LW.meio = null; if (LANE.duo && LANE.travs && LANE.travs[0]) meioSpawn();
   // defesa da base B: a torreta capturada no lugar da torreta (centro da base), alcance de 240 m (na missão 16 são 430)
   for (const T of XBASES) { if (!T.on) continue; // uma torreta no centro de cada base da IA
     const def = ENEMY.eturret, e = spawnEnemy('eturret', { pos: V3(T.x, heightAt(T.x, T.z) + def.hh, T.z) });
@@ -2546,9 +2624,18 @@ function lwTowerStep(b, dt) {
   spawnProjectile({ pos: from.clone().addScaledVector(dir, 3), vel: dir.multiplyScalar(T0.vel), owner: A ? 'p' : 'e', kind: 'shell', dmg: T0.dmg, splash: T0.splash, life: 2, src: 'lane', team: my });
   if (camera.position.distanceTo(b.pos) < 220) sfx('lob', .5, b.pos.clone());
 }
+// TORRE NEUTRA (2 contra 2): no meio da travessa, atira em quem chega. Derrubada pelo seu lado ou tomada pelos Ossari (um piloto
+// deles 8 s perto dela), dá ao dono o PRÓXIMO par de superunidades sozinho. Volta 60 s depois de cair.
+function meioSpawn() { const T = LANE.travs[0], p = T.pts[T.pts.length >> 1], def = ENEMY.eturret, e = spawnEnemy('eturret', { pos: V3(p.x, heightAt(p.x, p.z) + def.hh, p.z) });
+  e.mxDef = true; e.mx = { yaw: rand(0, TAU), cd: rand(1, 2.5), rk: rand(2, 4), tT: 0 }; e.target = null; e.mxRange = 200; e.hp = e.maxHp = 900; e.team = 'N'; e.meio = true;
+  LW.meio = Object.assign(LW.meio || { dono: null }, { e, x: p.x, z: p.z, cap: 0, re: 0 }); }
+function meioStep(dt) { const M = LW.meio; if (!M) return;
+  if (!M.e.alive) { if (!M.re) { M.re = 60; M.dono = 'A'; radio('Torre do meio derrubada: o próximo par de superunidades sai só do seu lado!'); sfx('power', .7); } else if ((M.re -= dt) <= 0) { M.re = 0; meioSpawn(); radio('A torre neutra do meio voltou.'); } return; }
+  const perto = enemies.some(e => e.alive && !e.dying && e.lane && e.lane.pil && e.lane.team === 'B' && Math.hypot(e.pos.x - M.x, e.pos.z - M.z) < 45);
+  M.cap = perto ? M.cap + dt : 0; if (M.cap > 8 && M.dono !== 'B') { M.dono = 'B'; M.cap = 0; radio('Os Ossari tomaram a torre do meio: o próximo par de superunidades sai só do lado deles.'); sfx('alarm', .5); } }
 function updateLaneWaves(dt) {
   if (!LW.on) return;
-  LW.time += dt; LW.t -= dt;
+  LW.time += dt; LW.t -= dt; meioStep(dt);
   if (LW.t <= 0) {
     LW.t = LW_EVERY; LW.n++; for (const q of LW.buf) q.n--; LW.buf = LW.buf.filter(q => q.n >= 0);
     const kinds = TEAM.on ? ['light', 'light'] : ['light', 'light', 'light']; if (LW.n % 3 === 0) kinds.push('heavy'); // 4 equipes: ondas menores (5 pistas)
@@ -2562,7 +2649,8 @@ function updateLaneWaves(dt) {
     if (LW.n === LW_FINAL && !LANE.dip) { radio('FASE FINAL: as bases se desgastam a cada onda, e mais rápido quem perdeu mais torres. Vá para cima!'); showHint('Fase final! As duas bases se desgastam a cada onda. Quem perdeu mais torres cai primeiro.'); sfx('alarm', .8); }
     if (LW.n % 4 === 0) { // superunidades: os dois mais fortes (chão e ar) saem juntos, dos dois lados, pela mesma pista (reveza: meio, lateral, lateral)
       const ord = LANE.paths.filter(P => P.nome === 'vermelha').concat(LANE.paths.filter(P => P.nome !== 'vermelha')), P = ord[(LW.nCor = (LW.nCor || 0) + 1, LW.nCor - 1) % ord.length];
-      const ps = LANE.hub || LANE.dip ? [...new Set(LANE.paths.flatMap(q => [q.ta, q.tb]))].map(t => { const L = laneDe(t); return [L[LW.nCor % L.length], t]; }) : [[P, P.ta], [P, P.tb]];
+      let ps = LANE.hub || LANE.dip ? [...new Set(LANE.paths.flatMap(q => [q.ta, q.tb]))].map(t => { const L = laneDe(t); return [L[LW.nCor % L.length], t]; }) : [[P, P.ta], [P, P.tb]];
+      if (LW.meio && LW.meio.dono) { const d = LW.meio.dono; ps = ps.filter(q => q[1] === d); LW.meio.dono = null; radio(d === 'A' ? 'A torre do meio é sua: o par de superunidades sai só do seu lado!' : 'A torre do meio é dos Ossari: o par de superunidades sai só do lado deles!'); }
       for (const [Q, t] of ps) if (ok[t]) { LW.q.push({ at: LW.time + 3, P: Q, k: 'mam', team: t, off: 3 }, { at: LW.time + 9, P: Q, k: 'har', team: t, off: -3 }); }
       radio('ATENÇÃO: tanque pesado e helicóptero saindo das bases' + (LANE.hub || LANE.dip ? '' : ' pela pista ' + P.nome) + '. São os mais fortes do chão e do ar: +120 de minério por abate.'); sfx('alarm', .5); }
     if (LANE.dip) for (const t of ['B', 'C', 'D']) if (ok[t] && DIP.res[t] >= 220) { // equipe rica (renda ou presente) compra um pesado a mais
@@ -2707,7 +2795,7 @@ function fabStep(dt) {
     for (const p of PIL.list) if (p.team === t && (!p.u || !p.u.alive || p.u.dying)) { if (!p.morto) { p.morto = true; p.fabT = LW.time; p.fab = 0; } fila.push(p); }
     if (!fila.length || teamIntegrity(t) < fimBase()) continue;
     fila.sort((a, b) => (b.fabPri || 0) - (a.fabPri || 0) || (a.kind === 'turret') - (b.kind === 'turret') || a.fabT - b.fabT); const o = fila[0], need = fabTempo(o.kind);
-    o.fab += dt * (fabHangar(t) ? 1 : .5) * (t === 'A' && solo && FAB.emerg ? 2 : 1) * (o.fabPago ? 8 : 1);
+    o.fab += dt * (fabHangar(t) ? 1 : .5) * (t === 'A' && solo && FAB.emerg ? 2 : 1) * (o.fabPago ? 8 : 1) * (LANE.fort && t === 'B' ? 2 : 1); // fortaleza: a defesa fabrica em dobro
     if (t === 'A' && solo) { const s = Math.ceil((need - o.fab) / ((fabHangar(t) ? 1 : .5) * (FAB.emerg ? 2 : 1) * (o.fabPago ? 8 : 1))), tx = o.kind + s; if (tx !== FAB.last) { FAB.last = tx; FAB.cur = o; FAB.s = s; renderVehPanel(); if (player && !player.alive && !vehicles.some(v => v.alive)) showBanner((VEH_SHORT[o.kind] || '').toUpperCase() + ' PRONTO EM ' + Math.max(0, s)); } }
     if (o.fab < need) continue;
     if (o.team && o.k) pilSpawn(o); else { const eu = o === player || (!player.alive && !vehicles.some(v => v.alive)), n = fabVeic(o); if (eu) { switchTo(n); hideBanner(); } radio(n.def.name + ' pronto na base' + (eu ? '.' : ': tecla ' + keyLabel(vehSlots().indexOf(n) + 1) + '.')); sfx('power', .6); FAB.cur = null; }
@@ -2745,6 +2833,8 @@ function mmapFrame(dt) {
   c.clearRect(0, 0, W, H); c.lineCap = c.lineJoin = 'round'; c.textAlign = 'center'; c.font = '700 20px system-ui';
   for (const P of LANE.paths) { const n = P.pts.length, tr = (a, b, col) => { c.beginPath(); for (let i = a; i < b; i += 4) { const [x, y] = at(P.pts[i].x, P.pts[i].z); i === a ? c.moveTo(x, y) : c.lineTo(x, y); } c.strokeStyle = col; c.globalAlpha = .35; c.lineWidth = 20; c.stroke(); c.globalAlpha = 1; c.lineWidth = 5; c.stroke(); };
     if (LANE.hub) { tr(0, n >> 1, cor(netSw(P.ta))); tr((n >> 1) - 4, n, cor(netSw(P.tb))); } else tr(0, n, P.hex); }
+  for (const T of LANE.travs || []) { c.beginPath(); T.pts.forEach((p, i) => { if (i % 4) return; const [x, y] = at(p.x, p.z); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.strokeStyle = LANE_CORES[3].hex; c.setLineDash([14, 10]); c.lineWidth = 6; c.stroke(); c.setLineDash([]); } // travessas: tracejado amarelo
+  if (LW.meio && LW.meio.e.alive) { const [x, y] = at(LW.meio.x, LW.meio.z); c.fillStyle = '#ffc21f'; c.strokeStyle = '#000'; c.lineWidth = 3; c.beginPath(); c.moveTo(x, y - 14); c.lineTo(x + 12, y); c.lineTo(x, y + 14); c.lineTo(x - 12, y); c.closePath(); c.fill(); c.stroke(); } // torre neutra
   for (const b of B) { const t = netSw(b.team), [x, y] = at(b.x, b.z), f = mobaPct(t); c.lineWidth = 8; c.strokeStyle = '#26333a'; c.beginPath(); c.arc(x, y, 34, 0, TAU); c.stroke(); c.strokeStyle = cor(t); c.beginPath(); c.arc(x, y, 34, -Math.PI / 2, -Math.PI / 2 + TAU * f); c.stroke(); c.fillStyle = cor(t); c.fillText(t === 'A' ? 'VOCÊ' : t, x, y - 1); c.font = '600 17px system-ui'; c.fillText(Math.round(f * 100) + '%', x, y + 18); c.font = '700 20px system-ui'; }
   for (const b of LW.towers) { const [x, y] = at(b.pos.x, b.pos.z); c.fillStyle = b.alive ? cor(tmB(b)) : '#3a4044'; c.strokeStyle = '#000'; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y - 12); c.lineTo(x + 9, y + 8); c.lineTo(x - 9, y + 8); c.closePath(); c.fill(); c.stroke(); if (b.alive && b.hp < b.maxHp * .98) { c.fillStyle = '#000a'; c.fillRect(x - 11, y + 10, 22, 4); c.fillStyle = cor(tmB(b)); c.fillRect(x - 11, y + 10, 22 * b.hp / b.maxHp, 4); } }
   const grande = []; for (const u of LW.allies) if (u.alive) u.lane.st.ek ? grande.push([u, 'A']) : dot(u, 3.6, cor('A')); for (const e of enemies) if (e.alive && !e.dying && (e.lane || e.netV)) e.netV || e.lane.st.ek ? grande.push([e, tmE(e)]) : dot(e, 3.6, cor(tmE(e)));
@@ -2752,7 +2842,7 @@ function mmapFrame(dt) {
   for (const [o, t] of grande) { dot(o, 10, '#000'); dot(o, 8, cor(t)); if (o.lane && o.lane.st.sup) { const [x, y] = at(o.pos.x, o.pos.z); c.fillStyle = '#fff'; c.font = '800 15px system-ui'; c.fillText('!', x, y + 5); c.font = '700 20px system-ui'; } }
   if (!LANE.hub) for (const P of LANE.paths) { const p = P.pts[P.pts.length >> 1], [x, y] = at(p.x, p.z); c.font = '800 19px system-ui'; c.lineWidth = 5; c.strokeStyle = '#000'; c.strokeText(P.nome.toUpperCase(), x, y - 14); c.fillStyle = P.hex === '#2f6bff' ? '#7da4ff' : P.hex; c.fillText(P.nome.toUpperCase(), x, y - 14); }
   if (player) { const [x, y] = at(player.pos.x, player.pos.z), a = player.aimYaw ?? player.yaw ?? 0, fx = Math.sin(a), fz = Math.cos(a), dx = -(fx * MMAP.c - fz * MMAP.s), dy = -(fx * MMAP.s + fz * MMAP.c); c.save(); c.translate(x, y); c.rotate(Math.atan2(dx, -dy)); c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 3; c.beginPath(); c.moveTo(0, -17); c.lineTo(11, 12); c.lineTo(0, 6); c.lineTo(-11, 12); c.closePath(); c.stroke(); c.fill(); c.restore(); }
-  const cada = 4, sN = Math.max(0, Math.round((cada - 1 - LW.n % cada) * LW_EVERY + LW.t)); c.font = '600 17px system-ui'; c.fillStyle = '#ffd66b'; if (!NET.guest) c.fillText('Tanque pesado + helicóptero em ' + fmtTime(sN), W / 2, H - 12);
+  const cada = 4, sN = Math.max(0, Math.round((cada - 1 - LW.n % cada) * LW_EVERY + LW.t)); c.font = '600 17px system-ui'; c.fillStyle = '#ffd66b'; if (!NET.guest) c.fillText('Mamute + helicóptero em ' + fmtTime(sN), W / 2, H - 12);
 }
 // nomes das pistas na tela enquanto você está na base: aponta para a boca de cada uma, com seta se estiver fora da tela
 function laneLabels() {
@@ -2959,7 +3049,7 @@ function addBuilding(name, x, z, hp, radius, height, build, opt = {}) {
   const b = { name, mesh: g, blob, pos: V3(x, y + height * .5, z), vel: V3(), radius, height, hp, maxHp: hp, alive: true, isBuilding: true, baseY: y, res: opt.res ?? RES[name] ?? 1, civil: !!opt.civil, team: opt.team || 'A' };
   buildings.push(b); prepBuilding(b); return b;
 }
-const PADS = { corisco: [-38, 20, Math.PI * .5], turret: [0, 0, 0], tank: [-38, 34, Math.PI * .5], heli: [28, 24, -Math.PI * .1], hover: [-38, -4, Math.PI * .5], bigfoot: [-38, 8, Math.PI * .5], heavy: [-38, 46, Math.PI * .5], aadrone: [0, 0, 0], jet: [40, -30, -Math.PI * .7], drone: [14, 40, 0], saucer: [0, 58, Math.PI] };
+const PADS = { gaviao: [-168, 150, Math.PI * .5], corisco: [-38, 20, Math.PI * .5], turret: [0, 0, 0], tank: [-38, 34, Math.PI * .5], heli: [28, 24, -Math.PI * .1], hover: [-38, -4, Math.PI * .5], bigfoot: [-38, 8, Math.PI * .5], heavy: [-38, 46, Math.PI * .5], aadrone: [0, 0, 0], jet: [40, -30, -Math.PI * .7], drone: [14, 40, 0], saucer: [0, 58, Math.PI] };
 // vila de casas civis na rota do tanque: madeira e tijolo (resistência 0,3) — cedem fácil num atropelamento
 const HOUSE_MATS = ['#c9b08a', '#b98a6a', '#d8cfbf', '#a9b8a0'].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: .9 }));
 const ROOF_MAT = new THREE.MeshStandardMaterial({ color: '#7a3a2a', roughness: .8 });
@@ -3301,7 +3391,7 @@ function updateHalos() {
 // Combustível -> reabastece veículos (sem ele, ficam a seco); Munição -> rearme; Hangar/Centro -> reparo
 // recursos da base (como num RTS): minério e energia -> fortalecer/comprar tecnologias (futuro);
 // munição e energia -> vitais para as máquinas; combustível -> veículos. Cada prédio produz enquanto estiver de pé.
-const RES_CAP = { minerio: 2000, energia: 500, municao: 500, combustivel: 500 };
+const RES_CAP = { minerio: 2000, energia: 2000, municao: 2000, combustivel: 2000 }; // 17/12: subiu para os suprimentos de 500 valerem
 const RES_NAME = { minerio: '⛏ Minério', energia: '⚡ Energia', municao: '🎯 Munição', combustivel: '⛽ Combustível' };
 function resetResources() { G.res = { minerio: 0, energia: 150, municao: 250, combustivel: 250 }; }
 function updateResources(dt) {
@@ -3319,7 +3409,16 @@ function updateResources(dt) {
 function drawResources() {
   let el = $('resBar'); if (!el) { el = document.createElement('div'); el.id = 'resBar'; el.style.cssText = 'margin-top:6px;font-size:12px;line-height:1.5;opacity:.92'; const o = $('obj'); if (!o) return; o.appendChild(el); }
   const army = armyCount();
-  el.innerHTML = `<span style="color:#7dffa8;margin-right:9px">🪖 Exército ${army.ativos}/${army.total} em combate${army.espera ? ' · ' + army.espera + ' em espera' : ''}</span><span style="color:#ff8a7a">☠ Inimigos ${army.ini} (✈ ${army.ar} · ⛟ ${army.chao})</span><br><span style="color:#ffd27a;margin-right:9px">👷 Técnicos ${G.techs || 0}/${TECH_MAX}${JOBS.length ? ' · ' + JOBS.length + ' em serviço' : ''} <small>(B: contratar ${costTxt(TECH_COST)})</small></span><span style="color:#9fd8ff;margin-right:9px">🔧 T: tecnologias ${G.tech ? Object.keys(G.tech).length : 0}/${TECHS.length}${LANE.dip ? ' · J: alianças' : ''}</span><br>` + Object.keys(RES_NAME).map(k => { const v = G.res[k], low = k !== 'minerio' && v < 30; return `<span style="color:${low ? '#ff7a6a' : '#cfe'};margin-right:9px">${RES_NAME[k]} ${Math.floor(v)}</span>`; }).join('');
+  el.innerHTML = `<span style="color:#7dffa8;margin-right:9px">🪖 Exército ${army.ativos}/${army.total} em combate${army.espera ? ' · ' + army.espera + ' em espera' : ''}</span><span style="color:#ff8a7a">☠ Inimigos ${army.ini} (✈ ${army.ar} · ⛟ ${army.chao})</span><br><span style="color:#ffd27a;margin-right:9px">👷 Técnicos ${G.techs || 0}/${TECH_MAX}${JOBS.length ? ' · ' + JOBS.length + ' em serviço' : ''} <small>(B: contratar ${costTxt(TECH_COST)})</small></span><span style="color:#9fd8ff;margin-right:9px">🔧 T: tecnologias ${G.tech ? Object.keys(G.tech).length : 0}/${TECHS.length}${LANE.dip ? ' · J: alianças' : ''}</span>`;
+  drawTopRes();
+}
+// 17/12: barra de recursos no topo da tela (estilo jogo de estratégia): ícone, nome e quantidade
+function drawTopRes() {
+  let el = $('topRes'); if (!el) { const o = $('obj'); if (!o) return; el = document.createElement('div'); el.id = 'topRes'; o.parentNode.appendChild(el); }
+  const ic = { minerio: '⛏', energia: '⚡', municao: '🎯', combustivel: '⛽' }, nm = { minerio: 'Minério', energia: 'Energia', municao: 'Munição', combustivel: 'Combustível' };
+  el.innerHTML = Object.keys(ic).map(k => { const v = Math.floor(G.res[k] || 0), low = k !== 'minerio' && v < 30; return '<span' + (low ? ' class="low"' : '') + '><i>' + ic[k] + '</i><small>' + nm[k] + '</small><b>' + v + '</b></span>'; }).join('')
+    + '<span><i>🪖</i><small>Exército</small><b>' + armyCount().ativos + '</b></span>';
+  el.style.display = G.state === 'play' ? 'flex' : 'none';
 }
 function baseSupply(name) { let a = 0, n = 0; for (const b of buildings) if (b.name === name && tmB(b) === 'A') { n++; if (b.alive) a += Math.max(0, b.hp) / b.maxHp; } return n ? a / n : 1; }
 function baseIntegrity() {
@@ -3343,8 +3442,8 @@ const VEH = {
     weapons: [{ name: 'Canhão 35mm', rate: 9, speed: 560, dmg: 14, spread: .5, kind: 'bullet' },
               { name: 'Mísseis SAM', rate: 1.4, speed: 170, dmg: 160, splash: 9, ammo: 8, reload: 3.2, kind: 'missile' }] },
   tank: { name: 'Tanque Jaguar', mass: 55000, armor: .5, hp: 560, radius: 4.6, cam: { dist: 15, height: 5, pivot: 3 },
-    weapons: [{ name: 'Metralhadora .50', rate: 11, speed: 440, dmg: 8, spread: 1.0, kind: 'bullet' },
-              { name: 'Míssil perseguidor (canhão)', rate: .9, speed: 210, dmg: 150, splash: 11, ammo: 6, reload: 2.6, kind: 'missile', fromBarrel: true }] },
+    weapons: [{ name: 'Míssil reto (canhão)', rate: 1.1, speed: 320, dmg: 210, splash: 12, kind: 'missile', reto: true }, // 17/12: sem metralhadora; reto, mais forte, só com a mira automática
+              { name: 'Míssil perseguidor (lança-mísseis do teto)', rate: .9, speed: 210, dmg: 150, splash: 11, ammo: 6, reload: 2.6, kind: 'missile', fromBarrel: true }] },
   heavy: { name: 'Tanque Pesado Mamute', cls: 'tank', mass: 95000, armor: .32, hp: 1150, radius: 5.4, cam: { dist: 18, height: 6, pivot: 3.4 },
     tune: { fwd: 15, back: 7, hullRate: 38 * DEG, hullRateClassic: 32 * DEG, turretRate: 42 * DEG, cannonRate: 30 * DEG, rwsRate: 120 * DEG },
     weapons: [{ name: 'Canhão de impacto (explode na mira)', rate: .45, dmg: 260, splash: 36, blastR: 36, range: 3200, spread: .175, aimCone: 14, selCone: 40, kind: 'blast' },
@@ -3372,6 +3471,10 @@ const VEH = {
     tune: { step: 10, minAgl: 10, maxAgl: 220, climb: 45, sink: 35, fwd: 95, back: 25, side: 35, acc: 34, brake: 26, boost: 1.5, yawMax: 140 * DEG, yawMaxEasy: 190 * DEG, dead: 1.5 * DEG, gunYaw: 12 * DEG, spin: 0 },
     weapons: [{ name: 'Canhões de plasma', rate: 10, speed: 720, dmg: 13, spread: .5, kind: 'bullet' },
               { name: 'Mísseis ar-ar', rate: 2, speed: 260, dmg: 120, splash: 8, ammo: 8, reload: 2.6, kind: 'missile', seek: true }] },
+  gaviao: { name: 'Caça Gavião', cls: 'heli', plane: true, mass: 14000, hp: 420, radius: 6, armor: .45, cam: { dist: 26, height: 6, pivot: 1.2 }, fuelBurn: 1 / 360,
+    tune: { step: 10, minAgl: 10, maxAgl: 400, climb: 45, sink: 35, fwd: 140, back: 0, side: 0, acc: 30, brake: 26, boost: 1, yawMax: 60 * DEG, yawMaxEasy: 75 * DEG, dead: 1.5 * DEG, gunYaw: 10 * DEG, spin: 0 },
+    weapons: [{ name: 'Metralhadoras das asas', rate: 16, speed: 950, dmg: 10, spread: .7, kind: 'bullet' },
+              { name: 'Mísseis (asas)', rate: 1.6, speed: 280, dmg: 160, splash: 9, ammo: 6, reload: 3, kind: 'missile', seek: true }] },
   drone: { name: 'Drone Vespa', cls: 'heli', mass: 600, hp: 150, radius: 2.4, cam: { dist: 9, height: 2.5, pivot: .5 },
     tune: { step: 6, minAgl: 2, maxAgl: 120, climb: 35, sink: 30, fwd: 55, back: 35, side: 45, acc: 40, brake: 45, boost: 1.4, yawMax: 220 * DEG, yawMaxEasy: 280 * DEG, dead: 1 * DEG, gunYaw: 60 * DEG, spin: 60 },
     weapons: [{ name: 'Metralhadora leve', rate: 12, speed: 520, dmg: 5, spread: .8, kind: 'bullet' },
@@ -3479,13 +3582,12 @@ function mkTank() {
   const ax = cyl(.13, .13, .9, 10, M.dark, 0, 0, 0); ax.rotation.z = Math.PI / 2; rws.add(ax);
   rws.add(rbox(.5, .38, 1.0, .08, M.dark, 0, 0, .3)); // carcaça do motor dos canos
   rws.add(box(.22, .2, .25, M.dark, 0, .3, .2), mesh(new THREE.CircleGeometry(.07, 10), M.glass, 0, .3, .33)); // câmera de mira
-  const gat = new THREE.Group(); gat.position.set(0, 0, .8); rws.add(gat);
-  for (let k = 0; k < 6; k++) { const a = k / 6 * TAU, b = cyl(.045, .045, 1.4, 6, M.dark, Math.cos(a) * .12, Math.sin(a) * .12, .7); b.rotation.x = Math.PI / 2; gat.add(b); }
-  for (const z of [.2, 1.25]) { const c = cyl(.19, .19, .1, 12, M.metal, 0, 0, z); c.rotation.x = Math.PI / 2; gat.add(c); }
-  const mgz = new THREE.Object3D(); mgz.position.set(0, 0, 2.3); rws.add(mgz);
+  // lança-mísseis de 4 tubos (17/12): de onde saem os perseguidores
+  rws.add(rbox(1.25, 1.0, 1.9, .12, M.camo, 0, .05, .75));
+  const pods = []; for (const [x, y] of [[-.3, .27], [.3, .27], [-.3, -.17], [.3, -.17]]) { const tb = cyl(.2, .2, .3, 12, M.dark, x, y + .05, 1.62); tb.rotation.x = Math.PI / 2; rws.add(tb); const o = new THREE.Object3D(); o.position.set(x, y + .05, 1.9); rws.add(o); pods.push(o); }
   const lights = [mkHeadlight(hull, -2.2, 1.95, 5.05, { dist: 150, angle: .48, dy: -3.2, beam: 26, halo: 2.2 }), mkHeadlight(hull, 2.2, 1.95, 5.05, { dist: 150, angle: .48, dy: -3.2, beam: 26, halo: 2.2 })];
   lights[1].noShadow = true;
-  return { g, hull, turret, pitch, rws, rwsYaw, gat, muzzles: [[mgz], [mz]], lights };
+  return { g, hull, turret, pitch, rws, rwsYaw, muzzles: [[mz], pods], lights };
 }
 // tanque pesado: casco mais largo e baixo, saias de blindagem grossas aparafusadas, placas reativas na torre,
 // lâmina frontal, canhão duplo curto de grosso calibre e emissor sônico (corneta) em cima da torre
@@ -3561,6 +3663,29 @@ function mkHover() {
   const pods = []; for (const s of [-1, 1]) { const o = new THREE.Object3D(); o.position.set(s * 2.2, 2.2, 1); hull.add(o); pods.push(o); }
   const lights = [mkHeadlight(hull, 0, 2.2, 4.2, { dist: 140, angle: .5, dy: -3, beam: 22, halo: 2 })];
   return { g, hull, turret, pitch, rws, muzzles: [mz, pods], lights };
+}
+// 17/12: Caça Gavião (nosso): fuselagem fina, asa em delta, dois lemes; aponta para +Z
+function mkGaviao() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body); g.rotation.order = 'YXZ';
+  const gray = new THREE.MeshStandardMaterial({ color: '#7a8a98', roughness: .45, metalness: .55 }), dark = new THREE.MeshStandardMaterial({ color: '#2d353d', roughness: .6, metalness: .4 });
+  const glass = new THREE.MeshStandardMaterial({ color: '#1b2a38', roughness: .1, metalness: .8, emissive: '#3a6a9a', emissiveIntensity: .25 });
+  const stripe = new THREE.MeshStandardMaterial({ color: '#2fd07a', emissive: '#2fd07a', emissiveIntensity: .35, roughness: .5 });
+  const fus = mesh(new THREE.CylinderGeometry(.95, .7, 10, 14), gray, 0, 0, 0); fus.rotation.x = Math.PI / 2; body.add(fus);
+  const nose = mesh(new THREE.ConeGeometry(.95, 3.4, 14), gray, 0, 0, 6.7); nose.rotation.x = Math.PI / 2; body.add(nose);
+  const can = mesh(new THREE.SphereGeometry(1, 14, 10), glass, 0, .75, 3.2); can.scale.set(.6, .5, 1.7); body.add(can);
+  const wing = new THREE.Shape([[-6, 3.4], [-6, 2.2], [0, -3.2], [6, 2.2], [6, 3.4], [0, 2.6]].map(([x, y]) => new THREE.Vector2(x, y))); // y = -z depois de girar -90° em X
+  const wg = new THREE.ExtrudeGeometry(wing, { depth: .22, bevelEnabled: false }); wg.rotateX(-Math.PI / 2); body.add(mesh(wg, gray, 0, -.25, -.6));
+  for (const s of [-1, 1]) { body.add(box(1.6, .05, .5, stripe, s * 3.6, -.01, -2)); const fin = mesh(new THREE.BoxGeometry(.14, 2.2, 2.2), dark, s * .9, 1.2, -4.4); fin.rotation.z = s * .25; fin.rotation.x = .35; body.add(fin);
+    body.add(box(2.6, .12, 1.6, gray, s * 1.8, 0, -4.8)); }
+  const noz = mesh(new THREE.CylinderGeometry(.62, .7, .9, 14, 1, true), dark, 0, 0, -5.3); noz.rotation.x = Math.PI / 2; body.add(noz);
+  const fire = mesh(new THREE.CircleGeometry(.55, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.3, .4), side: THREE.DoubleSide }), 0, 0, -5.7); body.add(fire);
+  const mis = new THREE.MeshStandardMaterial({ color: '#e0e0d8', roughness: .5 });
+  for (const s of [-1, 1]) for (const x of [2.6, 4]) { const ms = mesh(new THREE.CylinderGeometry(.13, .13, 2.2, 8), mis, s * x, -.55, -.2); ms.rotation.x = Math.PI / 2; body.add(ms); }
+  for (const z of [3.5, -1.5]) for (const s of (z > 0 ? [0] : [-1.4, 1.4])) body.add(box(.16, 1.2, .16, dark, s, -1.2, z)); // trem de pouso
+  const rotor = new THREE.Object3D(), trot = new THREE.Object3D(); body.add(rotor, trot);
+  const gz = []; for (const s of [-1, 1]) { const o = new THREE.Object3D(); o.position.set(s * 1.2, -.1, 4.6); body.add(o); gz.push(o); }
+  const pods = []; for (const s of [-1, 1]) { const o = new THREE.Object3D(); o.position.set(s * 3.3, -.6, 1); body.add(o); pods.push(o); }
+  return { g, body, rotor, trot, fire, muzzles: [gz, pods], lights: [] };
 }
 function mkJet() {
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
@@ -3747,7 +3872,7 @@ function mkCorisco() {
 const MODEL_SLOTS = { turret: 'torreta', tank: 'tanque', heavy: 'tanque_pesado', heli: 'heli', hover: 'aerodeslizador', jet: 'caca', saucer: 'disco',
   corisco: 'carro_deslizante', bigfoot: 'bigfoot', drone: 'drone', aadrone: 'torre_antidrone' };
 const EXT = { list: null, gltf: {} };
-const MAKE = { corisco: mkCorisco, bigfoot: mkBigfoot, aadrone: mkTurret, turret: mkTurret, tank: mkTank, heavy: mkHeavy, heli: mkHeli, hover: mkHover, jet: mkJet, drone: mkPlayerDrone, saucer: mkSaucer };
+const MAKE = { gaviao: mkGaviao, corisco: mkCorisco, bigfoot: mkBigfoot, aadrone: mkTurret, turret: mkTurret, tank: mkTank, heavy: mkHeavy, heli: mkHeli, hover: mkHover, jet: mkJet, drone: mkPlayerDrone, saucer: mkSaucer };
 
 let player = null;
 const vehicles = [];
@@ -3841,10 +3966,10 @@ const ENEMY = {
   bomber: { name: 'Colosso', mass: 90000, hp: 320, atk: 170,  radius: 13, size: 3.2, score: 400, air: true },
   crawler: { name: 'Rastejador', mass: 35000, hp: 150, atk: 32,  radius: 3.8, size: 1.8, score: 150, air: false },
   buggy: { name: 'Saqueador', mass: 5000, hp: 50, atk: 9,  radius: 2.6, size: 1.1, score: 90, air: false },
-  dropship: { name: 'Nave-matriz', mass: 2000000, hp: 4000, atk: 260,  radius: 26, size: 6, score: 3000, air: true },
+  dropship: { name: 'Nave-matriz', mass: 2000000, hp: 7000, atk: 260,  radius: 26, size: 6, score: 3000, air: true },
   drone: { name: 'Drone explosivo', mass: 400, hp: 22, atk: 130,  radius: 2.4, size: .9, score: 60, air: true },
   saucer: { name: 'Disco Ossari', mass: 30000, hp: 620, atk: 85,  radius: 8, size: 2.4, score: 700, air: true },
-  mamute: { name: 'Tanque pesado', mass: 95000, hp: 1100, atk: 60, radius: 5.4, size: 2.6, score: 500, air: false }, // MOBA: superunidades e pilotos-robô (o modelo vem de LW.big)
+  mamute: { name: 'Mamute (tanque pesado)', mass: 95000, hp: 1100, atk: 60, radius: 5.4, size: 2.6, score: 500, air: false }, // MOBA: superunidades e pilotos-robô (o modelo vem de LW.big)
   harpia: { name: 'Helicóptero pesado', mass: 7000, hp: 620, atk: 40, radius: 5, size: 2, score: 500, air: true },
   ptank: { name: 'Tanque', mass: 55000, hp: 700, atk: 40, radius: 4.6, size: 2, score: 350, air: false },
   pbig: { name: 'Bigfoot', mass: 40000, hp: 780, atk: 40, radius: 3.8, size: 2, score: 350, air: false },
@@ -3982,8 +4107,8 @@ function spawnEnemy(kind, opt = {}) {
   if (opt.pos) e.pos.copy(opt.pos);
   else if (kind === 'drone' && opt.stream) { // FILA: vêm de longe, um atrás do outro, direto na torre, a velocidade constante
     const S0 = opt.stream, spd = (S0.kmh || 70) / 3.6, i = opt.idx || 0, tw = vehicles.find(v => v.cls === 'turret' && v.alive) || player;
-    const a = (G.streamAz ?? (pick(G.airDirs || [region.spawnAz]) * DEG)), d = (S0.dist || 800) + i * (S0.gap || 1) * spd;
-    e.pos.set(Math.sin(a) * d, 0, Math.cos(a) * d); e.pos.y = Math.max(heightAt(e.pos.x, e.pos.z), region.baseH) + (S0.alt || 45);
+    const a = (G.streamAz ?? (pick(G.airDirs || [region.spawnAz]) * DEG)) + rand(-1, 1) * (S0.leque || 0) * DEG, d = (S0.dist || 800) + i * (S0.gap || 1) * spd + rand(0, S0.leque ? 150 : 0); // leque: cada drone vem de uma direção e altura
+    e.pos.set(Math.sin(a) * d, 0, Math.cos(a) * d); e.pos.y = Math.max(heightAt(e.pos.x, e.pos.z), region.baseH) + (S0.alt || 45) * (S0.leque ? rand(.8, 2) : 1);
     e.diving = true; e.fixedSpd = spd; e.spd = spd; e.target = tw; e.center = e.pos.clone(); e.alt = S0.alt || 45; e.diveT = 0; e.orbitR = 0; e.orbitS = 0; e.phase = 0;
     e.vel.set(-Math.sin(a) * spd, 0, -Math.cos(a) * spd);
   } else if (kind === 'drone' && opt.far) {
@@ -4008,7 +4133,7 @@ function spawnEnemy(kind, opt = {}) {
   if (def.air && !def.ai && kind !== 'drone' && kind !== 'power') e.pos.y = Math.max(e.pos.y, heightAt(e.pos.x, e.pos.z) + (kind === 'dropship' ? 140 : kind === 'bomber' ? 100 : 70));
   if (def.air && !def.ai && kind !== 'drone' && kind !== 'power' && kind !== 'dropship') {
     _a.set(-e.pos.x, 0, -e.pos.z).normalize();
-    e.vel.copy(_a).multiplyScalar(kind === 'bomber' ? 26 : 75);
+    e.vel.copy(_a).multiplyScalar(kind === 'bomber' ? 40 : 75);
   }
   if (kind === 'power') { e.life = 25; e.vel.set(0, 0, 0); }
   e.target = null;
@@ -4132,6 +4257,7 @@ function huntTarget() {
 function pickTarget(e) {
   const alive = buildings.filter(b => b.alive && !b.civil && tmB(b) === 'A');
   if (G.state === 'menu') return menuAiPick(); // tela inicial: seguem a estratégia da rodada
+  if (e && e.hunt && e.hunt.alive) return e.hunt; // caçador (17/12): volta sempre ao veículo caçado
   if (e && e.task && MX && MX.on) { const t = mxTaskTarget(e); if (t) return t; } // missões 10+: caça o comboio / guarda o local
   if (e && !e.role) e.role = Math.random() < ECMD.pBase ? 'base' : 'player';
   const wantBase = e && e.role === 'base';
@@ -4215,10 +4341,10 @@ function menuTracer(e) {
   const L = hit ? hit.distanceTo(from) : 120;
   // UM projétil de plasma: cabeça brilhante que viaja do canhão até o impacto (sem rastro de vários tiros)
   FIRE.spawn(from.x, from.y, from.z, 0, 0, 0, .07, 4.5, 2, 6, 2, 5, 3, 1, 4, 1, 0, 0); // clarão na asa
-  const sp = 460, T = L / sp, P0 = from.clone(), H = hit ? hit.clone() : null, bolt = { pos: from.clone() }; const Lt = grabLight(bolt, '#ff70d0', 260, T + .05);
-  fx.push({ t: 0, dur: Math.max(.05, T), update(k) { bolt.pos.copy(P0).addScaledVector(dir, L * k); const p = bolt.pos;
+  const sp = 460, T = L / sp, P0 = from.clone(), H = hit ? hit.clone() : null, bolt = { pos: from.clone(), shine: menuShine(), a: 0 }; const Lt = grabLight(bolt, '#ff70d0', 260, T + .05); MENU_BOLTS.push(bolt); // estrela do tiro, igual à da partida
+  fx.push({ t: 0, dur: Math.max(.05, T), update(k) { bolt.pos.copy(P0).addScaledVector(dir, L * k); bolt.a = Math.min(1, k * Math.max(.05, T) / .05); const p = bolt.pos;
       FIRE.spawn(p.x, p.y, p.z, 0, 0, 0, .03, 2.4, 2.0, 6, 1.6, 4.5, 6, 1.6, 4.5, 1, 0, 0); },
-    end() { if (Lt && Lt.follow === bolt) Lt.follow = null; if (!H) return; menuHit(H, hb); for (let i = 0; i < 8; i++) FIRE.spawn(H.x, H.y, H.z, rand(-9, 9), rand(2, 12), rand(-9, 9), rand(.15, .35), .7, .1, 6, 1.6, 4.5, 3, .6, 3, 1, 1, 18);
+    end() { const bi = MENU_BOLTS.indexOf(bolt); if (bi >= 0) MENU_BOLTS.splice(bi, 1); if (Lt && Lt.follow === bolt) Lt.follow = null; if (!H) return; menuHit(H, hb); for (let i = 0; i < 8; i++) FIRE.spawn(H.x, H.y, H.z, rand(-9, 9), rand(2, 12), rand(-9, 9), rand(.15, .35), .7, .1, 6, 1.6, 4.5, 3, .6, 3, 1, 1, 18);
       if (Math.random() < .5) SMOKE.spawn(H.x, H.y, H.z, rand(-1, 1), rand(1, 3), rand(-1, 1), rand(.6, 1.2), .6, 2.6, .55, .48, .38, .6, .55, .48, .6, 2, 1); grabLight({ pos: H }, '#ff70d0', 400, .12); } });
   sfx('plasma', .25, from);
 }
@@ -4299,7 +4425,8 @@ function updateEnemy(e, dt) {
     const tc = centerOf(e.target, V3());
     e.spd = e.fixedSpd || Math.min(e.spd + 60 * dt, 105); // fila da fase 1: velocidade constante (~70 km/h)
     const hd = Math.hypot(tc.x - e.pos.x, tc.z - e.pos.z);
-    steer(e, hd > 50 ? _c.set(tc.x, Math.max(tc.y, heightAt(e.pos.x, e.pos.z) + 25), tc.z) : tc, 3.2, e.spd, dt, hd > 50 ? heightAt(e.pos.x, e.pos.z) + 12 : -1e9);
+    const mg = e.fixedSpd > 40 ? Math.max(130, (e.pos.y - tc.y) * 1.4) : 50; // drone rápido: mergulha de longe, direto na torre
+    steer(e, hd > mg ? _c.set(tc.x, Math.max(tc.y, heightAt(e.pos.x, e.pos.z) + 25), tc.z) : tc, 3.2, e.spd, dt, hd > mg ? heightAt(e.pos.x, e.pos.z) + 12 : -1e9);
     FIRE.spawn(e.pos.x, e.pos.y, e.pos.z, 0, 0, 0, .22, 2.2, .4, 5, 1, .2, 1.2, .2, .05, 1, 0, 0);
     if (Math.random() < .5) SMOKE.spawn(e.pos.x, e.pos.y, e.pos.z, 0, 1, 0, 1.2, 1, 4, .15, .14, .13, .3, .3, .3, .5, .5, 0);
     const hitR = (e.target.isBuilding ? e.target.radius : e.target.radius || 4) + 3;
@@ -4371,7 +4498,7 @@ function updateEnemy(e, dt) {
     else if (hd < 6) { e.pass = true; _a.copy(e.vel).normalize(); e.passPt = e.pos.clone().addScaledVector(_a, 450); e.passPt.y = Math.max(150, heightAt(e.passPt.x, e.passPt.z) + 90); }
     e.cd -= dt * (G.eRate || 1);
     if (!e.pass && hd < 30 && e.cd <= 0) { spawnProjectile({ pos: e.pos.clone().add(_a.set(0, -4, 0)), vel: e.vel.clone().multiplyScalar(.6), owner: 'e', kind: 'bomb', dmg: 170, splash: 18, life: 12, gravity: 1 }); e.cd = .45; sfx('whistle', 1, e.pos); }
-    steer(e, dest, .45, 26, dt, ground + 80);
+    steer(e, dest, .45, 40, dt, ground + 80); // Colosso: 26 -> 40 m/s (16/12: chegar mais rápido à base)
     airCollide(e, ground);
     e.mesh.rotation.y += dt * .2;
     // Colosso também é disco: descarrega raios no alvo ao se aproximar (clarão, trovão e fogo)
@@ -4451,7 +4578,7 @@ function groundAI(e, dt) {
   if (fast && near) _a.set(-_a.z, 0, _a.x).multiplyScalar(e.orbit || (e.orbit = Math.random() < .5 ? 1 : -1)).addScaledVector(_b.set(dest.pos.x - e.pos.x, 0, dest.pos.z - e.pos.z).normalize(), dist < 50 ? -.5 : .2).normalize();
   else if (fast) _a.applyAxisAngle(_b.set(0, 1, 0), Math.sin(e.t * 1.7) * .3);
   const stopAt = dest.stop ?? (dest.isBuilding ? dest.radius + 30 : 70);
-  const sp = (fast ? 22 : (dist > stopAt ? 9 : 0)) * (e.bumpSlow > 0 ? .55 : 1);
+  const sp = (fast ? 30 : (dist > stopAt ? 44 : 0)) /* Rastejador ~160 km/h (17/12) */ * (e.bumpSlow > 0 ? .55 : 1);
   e.bumpSlow = (e.bumpSlow || 0) - dt;
   e.vel.lerp(_b.copy(_a).multiplyScalar(sp), Math.min(1, dt * 1.5));
   e.pos.addScaledVector(e.vel, dt);
@@ -4665,10 +4792,10 @@ function shotShine(o) {
   return { c, s: SC[1] * 1.3, min: SC[2], rot: Math.random() * TAU, v: Math.floor(Math.random() * 4) };
 }
 // luzinhas pequenas do cenário (balizamento do heliponto etc.): também ganham estrela, que acende e apaga junto com elas
-const SMALL_STARS = []; // { obj, c, s, min, k: () => brilho 0..1 } — refeita a cada buildWorld
+const SMALL_STARS = [], MENU_BOLTS = []; // MENU_BOLTS: tiros das naves da tela inicial (só visuais, mas com a mesma estrela) // { obj, c, s, min, k: () => brilho 0..1 } — refeita a cada buildWorld
 const _ssw = new THREE.Vector3();
 function updateShotStars() {
-  let n = SMALL_STARS.length; for (const p of projectiles) if (p.shine) n++;
+  let n = SMALL_STARS.length + MENU_BOLTS.length; for (const p of projectiles) if (p.shine) n++;
   shotStarsCap(n);
   const { aP, aD, aC, mesh } = SHOT_STARS, P = aP.array, D = aD.array, Cc = aC.array; let i = 0;
   const put = (x, y, z, sh, a) => { P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z; D[i * 4] = sh.rot; D[i * 4 + 1] = sh.v; D[i * 4 + 2] = sh.s; D[i * 4 + 3] = a;
@@ -4676,6 +4803,7 @@ function updateShotStars() {
   if (S.flares !== false) {
     for (const p of projectiles) { const sh = p.shine; if (!sh) continue;
       put(p.pos.x, p.pos.y, p.pos.z, sh, Math.min(1, p.age / .05) * (p.life !== undefined ? clamp(p.life / .12, 0, 1) : 1)); } // nasce e some em degradê
+    for (const b of MENU_BOLTS) if (b.shine) put(b.pos.x, b.pos.y, b.pos.z, b.shine, b.a);
     for (const sh of SMALL_STARS) { if (!lightShown(sh.obj)) continue; // peça arrancada, escondida ou dentro de algo invisível: sem estrela
       const a = sh.k(); if (a < .02) continue;
       sh.obj.getWorldPosition(_ssw); _ssw.y += sh.dy || 0;
@@ -4689,6 +4817,7 @@ function updateShotStars() {
   u.uPxK.value = camera.projectionMatrix.elements[5] * (renderer.domElement.clientHeight || innerHeight) / 2;
   u.uFogD.value = scene.fog && scene.fog.density ? scene.fog.density : 0;
 }
+function menuShine() { const s = shotShine({ kind: 'plasma', owner: 'e' }); s.s *= 2.4; s.min = 56; return s; } // tela inicial: estrela do tiro maior, para ver de longe
 function smallStar(obj, color, s, min, k, dy) {
   let c = SHOT_COLS.get(color); if (!c) SHOT_COLS.set(color, c = new THREE.Color(color));
   SMALL_STARS.push({ obj, c, s, min, k, dy, rot: Math.random() * TAU, v: Math.floor(Math.random() * 4) });
@@ -4731,7 +4860,7 @@ function updateProjectiles(dt) {
     if (p.kind === 'missile') {
       const sp = Math.min(p.maxSpeed, p.vel.length() + 220 * dt);
       // todo míssil do jogador é perseguidor: sem alvo (ou alvo morto), procura outro em voo
-      if (p.owner === 'p' && (!p.target || !p.target.alive || p.target.dying)) {
+      if (p.owner === 'p' && !p.reto && (!p.target || !p.target.alive || p.target.dying)) {
         p.seekT = (p.seekT || 0) - dt;
         if (p.seekT <= 0) { p.seekT = .15; p.target = acquireMissileTarget(p.pos, _c.copy(p.vel).normalize(), (p.orb ? 130 : p.aimPt ? 20 : 70) * DEG, MISSILE_RANGE); if (p.direct && p.target && p.target.pos.distanceTo(p.pos) > MSL_PERTO) p.direct = false; } // com ponto mirado (chão, torre): só desvia para inimigo quase na frente
       }
@@ -4798,7 +4927,8 @@ function updateProjectiles(dt) {
       if (segSphere(p.prev, p.pos, _e.set(b.pos.x, Math.min(p.pos.y, top), b.pos.z), b.radius * (b.alive ? .9 : .8))) { impact(p, p.pos.clone()); damageBuilding(b, p.dmg * (p.owner === 'p' && b.alive && !hostile('A', tmB(b)) ? .35 : 1), p.prev); if (p.owner === 'p' && b.alive && tmB(b) === 'A') { const k = p.src === 'sup' ? 'ai_' + p.srcV : 'jogador'; (G.ff ||= {})[k] = (G.ff[k] || 0) + p.dmg * .35; } hit = true; break; }
     }
     // árvores, pedras, postes, barreiras, caixas, caminhões
-    if (!hit) { const o = envHitSeg(p.prev, p.pos); if (o) { impact(p, p.pos.clone(), true); hitEnv(o, p.dmg, p.prev); hit = true; } }
+    if (!hit) { const o = envHitSeg(p.prev, p.pos); if (o && o.type === 'tree') { if (!p.treeHit || !p.treeHit.has(o)) { (p.treeHit ||= new Set()).add(o); hitEnv(o, p.dmg, p.prev); } } // 17/12: árvore não explode: o tiro atravessa e só a derruba
+      else if (o) { impact(p, p.pos.clone(), true); hitEnv(o, p.dmg, p.prev); hit = true; } }
     if (!hit) {
       const gh = heightAt(p.pos.x, p.pos.z);
       if (p.pos.y < gh) { p.pos.y = gh + .3; impact(p, p.pos.clone(), true); hit = true; }
@@ -6072,7 +6202,7 @@ const VKEY = { 1: 'heli', 2: 'turret', 3: 'tank', 4: 'hover', 5: 'jet', 6: 'dron
 // teclas 1, 2, 3… 9, 0 = veículos da missão NA ORDEM da missão (sempre, de qualquer lugar). No máximo 10 (a tecla 0 é o 10º).
 const VEH_MAX = 10;
 const keyLabel = n => n % 10; // 10º veículo = tecla 0
-function vehSlots() { const m = G.mission; if (!m) return []; const L = (m.vehicles || []).map(k => vehicles.find(o => o.kind === k)).filter(Boolean); for (const v of vehicles) if (!L.includes(v)) L.push(v); return L.slice(0, VEH_MAX); }
+function vehSlots() { const m = G.mission; if (!m) return []; const L = (m.vehicles || []).map(k => vehicles.find(o => o.kind === k)).filter(Boolean); for (const v of vehicles) if (!L.includes(v) && !v.wing) L.push(v); return L.slice(0, VEH_MAX); }
 function switchByKey(n) {
   const m = G.mission; if (!m || !player) return;
   if (NET.on) { radio('No multijogador o veículo é escolhido na sala.'); return; }
@@ -6083,8 +6213,8 @@ function switchByKey(n) {
   if (!v.alive) { if (LW.on) fabKey(v); else radio(v.def.name + ' foi destruído.'); return; }
   switchTo(v); radio('Assumindo ' + v.def.name + ' (' + keyLabel(n) + ').'); sfx('beep'); renderVehPanel();
 }
-const VEH_HELP = { corisco: 'WASD acelera · Espaço = freio de mão (derrapa) · esq. metralhadora giratória · dir. bolas de energia perseguidoras · atravessa a água e pula rampas', bigfoot: 'WASD acelera · mouse mira · esq. metralhadora · dir. rajada de 4 morteiros · atravessa a água', aadrone: 'Mouse mira (bordas giram) · esq. canhão estilhaço · dir. mini-interceptores', hover: 'WASD desliza · mouse mira · esq. metralhadora · dir. foguetes', jet: 'W acelera · mouse aponta · Shift turbo · esq. plasma · dir. mísseis', drone: 'WASD voa · roda altura · esq. metralhadora · dir. mini-mísseis', saucer: 'WASD voa · esq. raio · segurar dir. raio abdutor (transporte) · R onda de choque (fere aliados!)', heli: 'Roda/PgUp·PgDn altura · WASD move · clique esq. canhão · dir. foguetes', turret: 'Mouse mira · clique esq. canhão 35 mm · segure dir. para travar SAM', tank: 'WASD anda · mouse mira · esq. metralhadora · dir. míssil · Q mira auto' };
-const VEH_SHORT = { turret: 'Torreta', tank: 'Tanque', heavy: 'Mamute', heli: 'Helicóptero', aadrone: 'Antidrone', bigfoot: 'Bigfoot', corisco: 'Buggy', hover: 'Aerodeslizador', jet: 'Caça', drone: 'Drone', saucer: 'Disco' };
+const VEH_HELP = { gaviao: 'Na pista: W acelera; passe de 60 m/s e puxe o mouse para cima para decolar · no ar o nariz segue o mouse · W/S motor (70–140 m/s) · A/D curva fechada · esq. metralhadoras · dir. mísseis · pouse devagar na pista para rearmar', corisco: 'WASD acelera · Espaço = freio de mão (derrapa) · esq. metralhadora giratória · dir. bolas de energia perseguidoras · atravessa a água e pula rampas', bigfoot: 'WASD acelera · mouse mira · esq. metralhadora · dir. rajada de 4 morteiros · atravessa a água', aadrone: 'Mouse mira (bordas giram) · esq. canhão estilhaço · dir. mini-interceptores', hover: 'WASD desliza · mouse mira · esq. metralhadora · dir. foguetes', jet: 'W acelera · mouse aponta · Shift turbo · esq. plasma · dir. mísseis', drone: 'WASD voa · roda altura · esq. metralhadora · dir. mini-mísseis', saucer: 'WASD voa · esq. raio · segurar dir. raio abdutor (transporte) · R onda de choque (fere aliados!)', heli: 'Roda/PgUp·PgDn altura · WASD move · clique esq. canhão · dir. foguetes', turret: 'Mouse mira · clique esq. canhão 35 mm · segure dir. para travar SAM', tank: 'WASD anda · mouse mira · esq. metralhadora · dir. míssil · Q mira auto' };
+const VEH_SHORT = { gaviao: 'Gavião', turret: 'Torreta', tank: 'Jaguar', heavy: 'Mamute', heli: 'Helicóptero', aadrone: 'Antidrone', bigfoot: 'Bigfoot', corisco: 'Buggy', hover: 'Aerodeslizador', jet: 'Caça', drone: 'Drone', saucer: 'Disco' };
 function vehPanelEl() {
   let el = $('vehPanel'); if (el) return el;
   el = document.createElement('div'); el.id = 'vehPanel';
@@ -6147,6 +6277,7 @@ function switchTo(v) {
 // Galhos e tiros na hélice danificam o rotor ("Hélice danificada!"): menos subida, menos velocidade, vibração e fumaça.
 const CRASH = { soft: 4, fatal: 12 };
 const AIR_SHAPE = {
+  gaviao: { hull: [[0, 0, 8.4], [0, .3, -6], [6, 0, -3], [-6, 0, -3], [0, -.9, 0], [0, 2.4, -5.6]] },
   heli: { hull: [[0, -1.85, 2.6], [1.3, -1.85, 2.6], [-1.3, -1.85, 2.6], [1.3, -1.85, -2.0], [-1.3, -1.85, -2.0], [0, -.6, 4.7], [0, -1.2, 1], [0, .3, -11.2], [0, 2.6, -10.9], [1.6, .45, -9.4], [-1.6, .45, -9.4]],
     rotor: { y: 2.25, r: 5.75 }, tail: { x: .3, y: 1.5, z: -10.6, r: 1.3 } },
   jet: { hull: [[0, 0, 5.8], [0, .3, -5.5], [5, 0, -1.5], [-5, 0, -1.5], [0, -.8, 0], [0, 1.8, -4.8]] },
@@ -6735,6 +6866,9 @@ function updatePlayer(dt) {
     if (Math.abs(v.speed) > 4 && !v.air && Math.random() < .5 * S.particles) {
       for (const s of [-1, 1]) { const bx = v.pos.x - Math.sin(v.yaw) * 4 + Math.cos(v.yaw) * s * 3, bz = v.pos.z - Math.cos(v.yaw) * 4 - Math.sin(v.yaw) * s * 3; SMOKE.spawn(bx, v.pos.y + .5, bz, rand(-1, 1), rand(.5, 2), rand(-1, 1), rand(1, 2), 1, 5, .55, .47, .36, .6, .55, .46, .45, 1, -.5); }
     }
+  } else if (v.def.plane) {
+    const thr = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), side = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+    planeFly(v, ptYaw, ptPitch, thr, side, dt);
   } else if (v.cls === 'heli') {
     // H-A: o mouse só mira (a câmera é a mira); a RODA define a altitude-alvo; WASD/setas andam em relação à câmera;
     // sem teclas ele freia e paira, mantendo a altura sozinho; o corpo fica nivelado (inclinação só visual)
@@ -6747,6 +6881,7 @@ function updatePlayer(dt) {
     if (v.altT === undefined) v.altT = Math.max(0, agl);
     const kUp = ((keys.Space || keys.PageUp || PAD.a) ? 1 : 0) - ((keys.KeyC || keys.PageDown || PAD.b) ? 1 : 0); // alternativa à roda: 12 m/s
     // hélice: as pás quebradas mandam na sustentação (bladeState) e o desequilíbrio (imb) tira o controle; o resto do dano pesa pouco
+    if (!v.rotorDead && v.hp <= v.maxHp * .4 && (v.rotorHp ?? 1) > .8) { v.rotorHp = .8; if (v === player) { radio('Casco a 40%: a hélice também foi atingida (80%).'); sfx('alarm', .5); } } // 17/12: com 40% de vida, hélice pelo menos 20% danificada
     const bs = bladeState(v), lift = v.rotorDead ? 0 : bs.lift * (.85 + .15 * (v.rotorHp ?? 1)), imb = v.rotorDead ? 0 : bs.imb;
     if (kUp) { let na = clamp(v.altT + kUp * 12 * dt, 0, H.maxAgl); if (kUp < 0 && na < H.minAgl) na = 0; else if (kUp > 0 && na < H.minAgl) na = H.minAgl; v.altT = na; G.altFlash = .6; }
     const mv = readMove();
@@ -6851,8 +6986,8 @@ function updatePlayer(dt) {
   }
   const pad = v.pad || PADS[v.kind];
   if (pad && v.cls !== 'turret') {
-    const dpad = Math.hypot(v.pos.x - pad[0], v.pos.z - pad[1]);
-    const still = v.cls === 'heli' ? (v.pos.y - heliGround(v) < 1.5 && Math.hypot(v.vel.x, v.vel.z) < 2) : Math.abs(v.speed) < 1;
+    const dpad = v.def.plane ? (onRunway(v.pos.x, v.pos.z) ? 0 : 99) : Math.hypot(v.pos.x - pad[0], v.pos.z - pad[1]);
+    const still = v.def.plane ? (v.onGround && v.spd < 3) : v.cls === 'heli' ? (v.pos.y - heliGround(v) < 1.5 && Math.hypot(v.vel.x, v.vel.z) < 2) : Math.abs(v.speed) < 1;
     if (dpad < (v.cls === 'heli' ? 11 : 9) && still) {
       const fuelK = baseSupply('Combustível'), ammoK = baseSupply('Munição');
       G.rearm = true;
@@ -6947,9 +7082,110 @@ function shotHitsBase(a, b) {
   }
   return false;
 }
+// 17/12: missões com disco — caixas de suprimento espalhadas pelo mapa; os discos da IA buscam e trazem para o anel da base
+function supplyScatter() {
+  if (!CARGO.zones.some(q => q.name === 'base')) mxBaseRing(rand(0, TAU), 26);
+  let n = 0;
+  for (let k = 0; k < 80 && n < 6; k++) { const a = rand(0, TAU), d = rand(260, 720), x = Math.cos(a) * d, z = Math.sin(a) * d;
+    if (heightAt(x, z) < region.water + 1.5 || buildings.some(b => Math.hypot(b.pos.x - x, b.pos.z - z) < b.radius + 20) || CARGO.items.some(o => Math.hypot(o.x - x, o.z - z) < 90)) continue;
+    const res = ['municao', 'energia', 'combustivel', 'minerio'][n % 4];
+    addCargo('suprimento', x, z, { supplyBox: true, res, amt: 500, reforcado: true }); n++; }
+}
+function saucerFetch(v, s, dt) {
+  const L = v.load || (v.load = []), zone = CARGO.zones.find(q => q.name === 'base'); if (!zone) return false;
+  const carry = L.find(o => o.supplyBox); let goal = zone;
+  if (!carry) { if (s.box && (!s.box.alive || s.box.carried || s.box.falling)) s.box = null;
+    if (!s.box) { let bd = 1e9; for (const o of CARGO.items) { if (!o.supplyBox || !o.alive || o.carried || o.falling || cargoZoneAt(o.x, o.z) || vehicles.some(w => w !== v && w.sup && w.sup.box === o)) continue; const d = Math.hypot(o.x - v.pos.x, o.z - v.pos.z); if (d < bd) { bd = d; s.box = o; } } }
+    if (!s.box) return false; goal = s.box; }
+  const dx = goal.x - v.pos.x, dz = goal.z - v.pos.z, d = Math.hypot(dx, dz) || 1, gy = Math.max(heightAt(v.pos.x, v.pos.z), region.water);
+  const alt = d > 60 ? 45 : carry ? 12 : 16, sp = Math.min(38, d * 1.6 + 8), k = Math.min(1, 3 * dt);
+  v.vel.x += (dx / d * sp - v.vel.x) * k; v.vel.z += (dz / d * sp - v.vel.z) * k; v.vel.y = clamp((gy + alt - v.pos.y) * 1.5, -15, 15);
+  v.pos.addScaledVector(v.vel, dt);
+  if (!carry && d < 10 && v.pos.y - gy < 26) { cargoGrab(goal, v); s.box = null; if (!G.supTip) { G.supTip = true; radio('Disco de apoio recolhendo caixas de suprimento para a base.'); } }
+  if (carry) { carry.x += (v.pos.x - carry.x) * Math.min(1, 6 * dt); carry.z += (v.pos.z - carry.z) * Math.min(1, 6 * dt); carry.cy = Math.max(cargoGround(carry), v.pos.y - 7); cargoPlace(carry);
+    if (d < zone.r * .5 && v.pos.y - gy < 16) cargoRelease(v, carry, false); }
+  return true;
+}
+// ---------- 17/12: voo do Caça Gavião (jogador e IA usam o mesmo voo)
+// No chão: rola na pista, decola acima de 60 m/s puxando o nariz. No ar: o nariz segue a direção pedida (yaw/pitch)
+// com giro limitado, inclina nas curvas, motor de 70 a 140 m/s; perto do chão fora da pista ele puxa sozinho (e leva dano se bater).
+function planeFly(v, wYaw, wPitch, thr, side, dt) {
+  const gy = Math.max(heightAt(v.pos.x, v.pos.z), region.water), rw = onRunway(v.pos.x, v.pos.z);
+  if (v.spd === undefined) { v.spd = 0; v.onGround = true; v.pitch = 0; v.roll = 0; v.thrT = 0; }
+  v.gunOK = true; v.altT = undefined;
+  if (v.onGround) {
+    v.spd = clamp(v.spd + (thr > 0 ? 22 : thr < 0 ? -30 : -4) * dt, 0, 95);
+    const turn = clamp(angDiff(wYaw, v.yaw), -1, 1) * Math.min(1, v.spd / 8) * .9 + side * .5 * Math.min(1, v.spd / 6);
+    v.yaw += turn * dt; v.pitch = lerp(v.pitch, 0, Math.min(1, 6 * dt)); v.roll = lerp(v.roll, 0, Math.min(1, 6 * dt));
+    v.pos.x += Math.sin(v.yaw) * v.spd * dt; v.pos.z += Math.cos(v.yaw) * v.spd * dt; v.pos.y = gy + 1.75;
+    if (v.spd > 60 && wPitch > 4 * DEG) { v.onGround = false; v.pitch = 8 * DEG; if (v === player) radio('Gavião decolou.'); }
+    if (!rw && v.spd > 30) { v.spd *= 1 - 2 * dt; if (v === player && !G.rwTip) { G.rwTip = true; showHint('Fora da pista o caça não decola: volte para o asfalto.'); } }
+    v.vel.set(Math.sin(v.yaw) * v.spd, 0, Math.cos(v.yaw) * v.spd);
+  } else {
+    v.thrT = clamp((v.thrT || 110) + thr * 40 * dt, 70, 140);
+    v.spd += (v.thrT - v.spd) * Math.min(1, .8 * dt) - Math.sin(v.pitch) * 12 * dt;
+    v.spd = clamp(v.spd, 55, 160);
+    const yr = (55 + Math.abs(side) * 30) * DEG * (easy() ? 1.2 : 1), pr = 45 * DEG;
+    let dy = clamp(angDiff(wYaw, v.yaw) * 2.2, -1, 1) * yr + side * 30 * DEG;
+    const agl = v.pos.y - gy, low = agl < 14 && !rw;
+    let wp = clamp(wPitch, -60 * DEG, 60 * DEG); if (low) wp = Math.max(wp, 12 * DEG); // puxa sozinho perto do chão
+    // olha o relevo 2,5 s à frente: se a rota fura o chão (+25 m de folga), puxa o nariz; teto de 700 m acima do chão
+    const ahead = Math.max(heightAt(v.pos.x + v.vel.x * 2.5, v.pos.z + v.vel.z * 2.5), region.water), ahead2 = Math.max(heightAt(v.pos.x + v.vel.x * 1.2, v.pos.z + v.vel.z * 1.2), region.water);
+    if (!rw || v.spd > 100) { const yA = v.pos.y + v.vel.y * 2.5, yB = v.pos.y + v.vel.y * 1.2; if (yA < ahead + 25 || yB < ahead2 + 18) { wp = Math.max(wp, 18 * DEG); v.pullUp = true; } else v.pullUp = false; }
+    if (agl > 700) wp = Math.min(wp, 0);
+    v.yaw += clamp(dy, -yr - 30 * DEG, yr + 30 * DEG) * dt;
+    v.pitch += clamp((wp - v.pitch) * 2.5, -pr, pr) * dt;
+    v.roll = lerp(v.roll, clamp(-dy * .9, -1.1, 1.1), Math.min(1, 3 * dt));
+    const cp = Math.cos(v.pitch);
+    v.vel.set(Math.sin(v.yaw) * cp * v.spd, Math.sin(v.pitch) * v.spd, Math.cos(v.yaw) * cp * v.spd);
+    v.pos.addScaledVector(v.vel, dt);
+    const g2 = Math.max(heightAt(v.pos.x, v.pos.z), region.water);
+    if (v.pos.y < g2 + 1.75) {
+      if (onRunway(v.pos.x, v.pos.z) && v.spd < 95 && v.pitch > -12 * DEG) { v.onGround = true; v.pos.y = g2 + 1.75; v.pitch = 0; v.spd = Math.min(v.spd, 70); if (v === player) radio('Pouso na pista. Pare para rearmar.'); }
+      else { v.pos.y = g2 + 3; v.pitch = 18 * DEG; if (v === player) { radio('O caça raspou no chão!'); sfx('alarm', .5); G.shake = Math.max(G.shake || 0, .8); } hurtVehicle(v, v.maxHp * .35 / (v.def.armor ?? 1)); }
+    }
+  }
+  v.speed = v.spd;
+  const g = v.group; g.rotation.order = 'YXZ'; g.rotation.set(-v.pitch, v.yaw, v.roll);
+  if (v.m.fire) v.m.fire.scale.setScalar(.6 + (v.spd / 140) * .8 + (thr > 0 ? .4 : 0));
+  if (!v.gunDir) v.gunDir = V3(); dirFrom(v.yaw, v.pitch, v.gunDir);
+  v.turYaw = v.yaw; v.gunPitch = v.pitch;
+  // a mira só vale perto do nariz: atira para onde o nariz aponta
+  v.gunOK = Math.abs(angDiff(wYaw, v.yaw)) < 14 * DEG && Math.abs(wPitch - v.pitch) < 14 * DEG;
+}
+// IA do caça: espera na pista até haver inimigos, decola, escolhe um alvo, mergulha e atira, passa, se afasta ~500 m e volta
+function planeAi(v, s, dt) {
+  const P = s.pl || (s.pl = { st: 'pista', t: rand(0, 3), tgt: null, ext: null, mRe: 0 });
+  P.t -= dt; P.mRe -= dt;
+  const alive = enemies.filter(e => e.alive && !e.dead);
+  if (P.st === 'pista') { planeFly(v, v.yaw, 0, 0, 0, dt); if (alive.length && P.t <= 0) P.st = 'decola'; return; }
+  if (P.st === 'decola') { planeFly(v, v.yaw, v.spd > 64 ? 15 * DEG : 0, 1, 0, dt); if (!v.onGround && v.pos.y - heightAt(v.pos.x, v.pos.z) > 40) P.st = 'caca'; return; }
+  if (v.onGround) { P.st = 'decola'; return; }
+  if (!P.tgt || !P.tgt.alive || P.tgt.dead || P.t <= 0) { let bd = 1e9; P.tgt = null; for (const e of alive) { const d = e.pos.distanceTo(v.pos) + Math.hypot(e.pos.x, e.pos.z) * .6; if (d < bd) { bd = d; P.tgt = e; } } P.t = 6; }
+  const gy = Math.max(heightAt(v.pos.x, v.pos.z), region.water);
+  let goal, firing = false;
+  if (P.st === 'afasta' && P.ext) { goal = P.ext; if (Math.hypot(goal.x - v.pos.x, goal.z - v.pos.z) < 80) P.st = 'caca'; }
+  else if (P.tgt) {
+    const e = P.tgt, d = e.pos.distanceTo(v.pos); goal = e.pos;
+    const to = _g2.copy(e.pos).sub(v.pos).normalize(), ang = to.angleTo(v.gunDir);
+    firing = d < 700 && ang < 7 * DEG;
+    if (d < 140 || (d < 400 && ang > 70 * DEG)) { P.st = 'afasta'; const a = v.yaw + rand(-.6, .6); P.ext = { x: v.pos.x + Math.sin(a) * 550, z: v.pos.z + Math.cos(a) * 550, y: gy + 90 }; } // passou: sai longe e volta
+  } else goal = { x: 0, z: 0, y: region.baseH + 140 }; // sem alvo: circula sobre a base
+  const gyGoal = goal.y !== undefined ? goal.y : region.baseH + 100;
+  const [yw, pt] = anglesTo(v.pos, _bl.set(goal.x, Math.max(gyGoal, gy + 30) + (P.st === 'caca' ? 0 : 0), goal.z));
+  const agl = v.pos.y - gy, safe = agl < 60 && pt < 0 ? 10 * DEG : pt; // não mergulha no chão
+  const dMin = agl < 60 ? 5 : agl < 150 ? -12 : -30; // mergulho mais raso quanto mais baixo
+  planeFly(v, yw, P.st === 'caca' && P.tgt ? Math.max(pt, dMin * DEG) : safe, P.st === 'afasta' ? 1 : 0, 0, dt);
+  if (P.st === 'caca' && P.tgt && agl < 50 && P.tgt.pos.distanceTo(v.pos) < 260) { P.st = 'afasta'; const a = v.yaw + rand(-.5, .5); P.ext = { x: v.pos.x + Math.sin(a) * 550, z: v.pos.z + Math.cos(a) * 550, y: gy + 110 }; } // baixo e perto: arremete
+  if (firing && !aiHold()) { if (v.cool[0] <= 0) { v.cool[0] = 1 / (v.def.weapons[0].rate * .7); supFire(v, 0, P.tgt); } if (P.mRe <= 0 && v.ammo[1] > 0 && P.tgt.maxHp >= 60) { P.mRe = 2.5; supFire(v, 1, P.tgt); } }
+  for (let i = 0; i < v.cool.length; i++) if (v.cool[i] > 0) v.cool[i] -= dt;
+  if (v.ammo[1] < v.def.weapons[1].ammo && (P.rel = (P.rel || 0) + dt) > 20) { P.rel = 0; v.ammo[1]++; } // a ala recarrega aos poucos no ar
+}
 function supportStep(v, dt) {
   const s = v.sup || (v.sup = { skill: AIM.on ? .4 + AIM.target * 1.6 : clamp(playerLevel(v.kind) * (.5 + DIFF.ally) + DIFF.ally * .6, .25, 2), tgt: null, re: 0, err: V3(), errT: 0, burst: 0, rest: 0, mT: 2, adj: 0 });
   const eff = G.mission && G.mission.remote ? (v.cls === 'turret' ? 1.1 : .9) : (AI_EFF[v.kind] || 1);
+  if (v.def.plane) { planeAi(v, s, dt); return; } // caça da IA: passadas de ataque
+  if (v.kind === 'saucer' && saucerFetch(v, s, dt)) return; // prioridade do disco da IA: suprimentos para a base
   if (v.cls === 'heli') heliEvade(v, s, dt);
   if (v.cls === 'tank') tankGuard(v, s, dt);
   // controle de participação: mira em 40% dos abates
@@ -7444,6 +7680,7 @@ const TRACTOR_GEO = new THREE.CylinderGeometry(1, 1, 1, 40, 1, true).translate(0
 const tractorMesh = new THREE.Mesh(TRACTOR_GEO, TRACTOR_MAT); tractorMesh.visible = false; tractorMesh.layers.set(1); scene.add(tractorMesh);
 const TRING_MAT = new THREE.MeshBasicMaterial({ color: new THREE.Color(.8, 2.6, 2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide });
 const TRINGS = []; for (let i = 0; i < 5; i++) { const r = new THREE.Mesh(new THREE.TorusGeometry(1, .035, 6, 48), TRING_MAT.clone()); r.rotation.x = Math.PI / 2; r.visible = false; r.layers.set(1); scene.add(r); TRINGS.push(r); }
+const beamR1 = H => (6 + H * .32) * 1.25; // 17/12: cone 25% maior; o desenho do feixe e a pega usam o mesmo raio
 const TR = { on: 0, t: 0, top: V3(), H: 0, R0: 2.2, R1: 20, light: null, humT: 0 };
 function beamLightOff() { if (TR.light && TR.light.follow === TR.lf) { TR.light.follow = null; TR.light.t = 0; TR.light.dur = .3; } TR.light = null; } // a luz no chão apaga em 0,3 s (antes ficava ~90 s acesa onde o feixe parou)
 function beamOff() { TR.on = 0; tractorMesh.visible = false; for (const r of TRINGS) r.visible = false; beamLightOff(); } // trocou de veículo, o Disco caiu ou a missão acabou: o tubo e os anéis não ficam congelados no ar
@@ -7458,7 +7695,7 @@ function tractorBeam(v, w, want, dt) {
   if (!vis) { beamLightOff(); return; }
   const gy = Math.max(heightAt(v.pos.x, v.pos.z), region.water);
   TR.top.copy(v.pos); TR.top.y -= 1.6;
-  TR.H = clamp(TR.top.y - gy, 4, 180); TR.R1 = 6 + TR.H * .32; // cone: estreito no disco, largo no chão
+  TR.H = clamp(TR.top.y - gy, 4, 180); TR.R1 = beamR1(TR.H); // cone: estreito no disco, largo no chão (o que se vê é o que pega)
   // cilindro de raios diferentes: reescala por vértice não dá; usa o topo/base pelo shader de cone simples
   tractorMesh.position.copy(TR.top); tractorMesh.scale.set(TR.R1, TR.H, TR.R1);
   if (!tractorMesh.userData.coned) { const pos = TRACTOR_GEO.attributes.position; for (let i = 0; i < pos.count; i++) { const y = pos.getY(i), k = -y; const f = (TR.R0 / 20) + (1 - TR.R0 / 20) * k; pos.setX(i, pos.getX(i) * f); pos.setZ(i, pos.getZ(i) * f); } pos.needsUpdate = true; TRACTOR_GEO.computeVertexNormals(); tractorMesh.userData.coned = true; }
@@ -7488,7 +7725,7 @@ function tractorBeam(v, w, want, dt) {
 const CARGO_TYPES = { crate: true };
 // peso (t), vagas no feixe do Disco (12 ao todo) e comprimento na caçamba (m). Pesquisa (13/12): o feixe ficou entre o CH-53K
 // (16 t no gancho) e o Mi-26 (20 t); as vagas seguem o Medivac do StarCraft II ("8 pequenas, 4 médias, 2 grandes ou 1 massiva").
-const CARGO_CLS = { conteiner: { w: 6, v: 4, len: 3.6 }, capsula: { w: 1.5, v: 4, len: 3.4 }, caixa: { w: .5, v: 1, len: 2.5 }, tambor: { w: .8, v: 1, len: 2.3 }, caixapreta: { w: .05, v: 1, len: 1.8 } };
+const CARGO_CLS = { conteiner: { w: 6, v: 4, len: 3.6 }, capsula: { w: 1.5, v: 4, len: 3.4 }, caixa: { w: .5, v: 1, len: 2.5 }, tambor: { w: .8, v: 1, len: 2.3 }, caixapreta: { w: .05, v: 1, len: 1.8 }, suprimento: { w: .8, v: 1, len: 2.4 } };
 const BEAM = { cap: 18, slots: 12 }; // feixe: 3 pesadas (contêiner ou cápsula), ou 1 prédio pequeno, ou 12 leves; mistura vale (2 pesadas + 4 leves...)
 const BLD_MAX_R = 10.5;              // prédios até este raio cabem no feixe (Radar, Combustível, Mineração, Munição, Gerador)
 const CARRY = { saucer: { cap: BEAM.cap }, heli: { cap: 6, sling: 9 },
@@ -7500,7 +7737,7 @@ const cargoW = o => o.isBuilding ? BEAM.cap : (o.w ?? cargoCls(o).w);
 const cargoV = o => o.isBuilding ? BEAM.slots : cargoCls(o).v;
 const cargoLen = o => o.isBuilding ? 99 : cargoCls(o).len;
 const cargoH = o => o.isBuilding ? o.height * (o.mesh.scale.y || 1) : (o.h || 2);
-const cargoName = o => o.isBuilding ? o.name : o.cargo === 'conteiner' && o.res ? 'contêiner de ' + RES_INFO[o.res].nome : CARGO_NAME[o.cargo] || 'caixa';
+const cargoName = o => o.isBuilding ? o.name : o.cargo === 'suprimento' && o.res ? RES_INFO[o.res].item + ' (' + (o.amt || 500) + ' de ' + RES_INFO[o.res].nome + ')' : o.cargo === 'conteiner' && o.res ? (o.reforcado ? 'contêiner reforçado de ' : 'contêiner de ') + RES_INFO[o.res].nome : CARGO_NAME[o.cargo] || 'caixa';
 const capFirst = t => t[0].toUpperCase() + t.slice(1);
 const tons = x => String(+x.toFixed(1)).replace('.', ',');
 const loadW = v => (v.load || []).reduce((s, o) => s + cargoW(o), 0);
@@ -7539,7 +7776,7 @@ function cargoLand(o, gy, fall) {
   if (o.mamute) { mxMamLand(o, gy, fall); return; }
   o.y = gy; cargoPlace(o); envRegrid(o);
   const at = V3(o.x, gy, o.z);
-  if (fall > 22) { o.hp = 0; destroyEnv(o, at); radio(capFirst(cargoName(o)) + ' caiu de muito alto e quebrou.'); return; }
+  if (fall > 22 && !o.reforcado) { o.hp = 0; destroyEnv(o, at); radio(capFirst(cargoName(o)) + ' caiu de muito alto e quebrou.'); return; }
   if (fall > 2) sfx('crash', .4, at);
   G.cargoDrops = (G.cargoDrops || 0) + 1; G.lastCargo = { x: o.x, z: o.z };
   if (o.trialCrate && TRIAL.on) trialDrop(o);
@@ -7553,7 +7790,7 @@ function cargoDeliver(o) {
   const k = o.cargo || 'caixa'; CARGO.got[k] = (CARGO.got[k] || 0) + 1;
   if (o.fromTruck && MX && MX.esc) MX.esc.saved++; // escolta: contêiner de caminhão destruído salvo
   let msg = `${capFirst(cargoName(o))} entregue`;
-  if (o.res && G.res) { G.res[o.res] = (G.res[o.res] || 0) + (o.amt || 120); msg += ` (+${o.amt || 120} ${RES_INFO[o.res].nome})`; }
+  if (o.res && G.res) { G.res[o.res] = Math.min(RES_CAP[o.res] || 1e9, (G.res[o.res] || 0) + (o.amt || 120)); msg += ` (+${o.amt || 120} ${RES_INFO[o.res].nome})`; }
   if (o.people) { CARGO.people += o.people; msg += `: ${o.people} civis a salvo (${CARGO.people} no total)`; }
   if (o.supply || k === 'caixa') { if (G.res) { G.res.municao += 40; G.res.combustivel += 40; } }
   radio(msg + '.'); sfx('beep');
@@ -7574,13 +7811,13 @@ function beamPick(v, dt) {
   const L = (v.load ||= []);
   if (L.some(o => o.isBuilding)) return;
   if ((TR.pickT = (TR.pickT || 0) - dt) > 0) return;
-  const freeW = BEAM.cap - loadW(v), freeV = BEAM.slots - loadV(v), R = TR.R1 * .85; let best = null, bd = 1e9, big = null;
+  const freeW = BEAM.cap - loadW(v), freeV = BEAM.slots - loadV(v), R = TR.R1; let best = null, bd = 1e9, big = null;
   envQuery(v.pos.x, v.pos.z, R, o => { if (!CARGO_TYPES[o.type] || !o.alive || o.carried || o.falling || o.locked) return; const d = Math.hypot(o.x - v.pos.x, o.z - v.pos.z); if (d > R) return;
     if (cargoW(o) > freeW + 1e-6 || cargoV(o) > freeV) { big = o; return; } if (d < bd) { bd = d; best = o; } });
   if (best) {
     cargoGrab(best, v); TR.pickT = .3; TR.slipCd = Math.max(TR.slipCd || 0, 2); sfx('power', .5, v.pos); // 2 s de carência após cada pega
     if (!TR.tipMulti) { TR.tipMulti = true; radio('Carga presa no feixe. Segure o botão direito para levar: dá para juntar até 3 pesadas ou 12 leves; soltar larga tudo.'); }
-    else if (cargoFill(v) >= .999) radio(`Feixe lotado: ${L.length} carga${L.length > 1 ? 's' : ''} (${loadV(v)}/${BEAM.slots} vagas, ${tons(loadW(v))}/${BEAM.cap} t). Cheio assim, uma pode escapar: voe baixo e sem pressa.`);
+    else if (cargoFill(v) >= .999) radio(`Feixe lotado: ${L.length} carga${L.length > 1 ? 's' : ''} (${loadV(v)}/${BEAM.slots} vagas, ${tons(loadW(v))}/${BEAM.cap} t). Cheio assim, velocidade média é segura; curva fechada ou velocidade máxima podem derrubar uma.`);
     return;
   }
   if (big && L.length && cargoFill(v) < .999 && (!TR.fullTip || G.time - TR.fullTip > 6)) { TR.fullTip = G.time; radio(`Não cabe mais no feixe (${loadV(v)}/${BEAM.slots} vagas, ${tons(loadW(v))}/${BEAM.cap} t).`); }
@@ -7603,7 +7840,7 @@ function cargoStep(v, dt, holding) { // Disco: a cada quadro (o botão direito s
   // s = velocidade/máxima, c = giro/máximo → cheio e parado, ~1 a cada 50 s; reto na máxima, ~20 s; na máxima e curvando, ~9 s
   let lam = 0;
   if (n >= 2 && fill >= .75 && !G.noSlip) { const f = Math.pow((fill - .75) / .25, 2), sp = Math.hypot(v.vel.x, v.vel.z) / Math.max(1, H.fwd * (1 - .35 * cargoMass(v))), c = Math.min(1.5, yawRate / H.yawMax);
-    lam = .02 * f * (1 + 1.5 * sp * sp + 3 * c * c); }
+    const sx = Math.max(0, sp - .6) / .4; lam = .02 * f * (.15 + 1.5 * sx * sx + 1.5 * c * c); } // 17/12: velocidade média não derruba
   if (TR.warn) { // aviso: a carga treme e pisca 0,8 s; frear ou endireitar (taxa cai à metade) segura
     const w = TR.warn; w.t -= dt;
     if (!L.includes(w.o)) TR.warn = null;
@@ -7619,7 +7856,7 @@ function cargoStep(v, dt, holding) { // Disco: a cada quadro (o botão direito s
     const w = cargoW(o), rise = 14 * (1 - .45 * w / BEAM.cap), shaky = TR.warn && TR.warn.o === o;
     let tx = v.pos.x, tz = v.pos.z;
     if (L.length > 1) { const a = TR.t * .6 + i / L.length * TAU, r = 1.8 + L.length * .5; tx += Math.cos(a) * r; tz += Math.sin(a) * r; }
-    o.x += (tx - o.x) * Math.min(1, 3 * dt); o.z += (tz - o.z) * Math.min(1, 3 * dt);
+    o.x += (tx - o.x) * Math.min(1, 6 * dt); o.z += (tz - o.z) * Math.min(1, 6 * dt);
     o.cy += clamp(v.pos.y - 4 - cargoH(o) - o.cy, -20 * dt, rise * dt); o.cvy = 0;
     const gy = o.isBuilding ? bldGround(o) : cargoGround(o); if (o.cy < gy) o.cy = gy; // encostou no chão: pousa ainda presa ao feixe
     if (!o.isBuilding) o.rot = (o.rot ?? (o.objs && o.objs[0] ? o.objs[0].rotation.y : 0)) + dt * .8 / (1 + w / 2);
@@ -7707,7 +7944,7 @@ function cargoTick(dt) {
   cargoFallStep(dt);
   for (const v of vehicles) {
     const L = v.load, C = CARRY[v.kind]; if (!C) continue;
-    if (v.kind === 'saucer') { if (v !== player || !v.alive) { if (L && L.length) for (const o of L.slice()) cargoRelease(v, o, false); if (TR.on > 0 || tractorMesh.visible) beamOff(); } continue; } // trocou de veículo: o feixe apaga
+    if (v.kind === 'saucer') { if (v !== player || !v.alive) { if (L && L.length) for (const o of L.slice()) if (!v.alive || !o.supplyBox || v === player) cargoRelease(v, o, false); if (TR.on > 0 || tractorMesh.visible) beamOff(); } continue; } // trocou de veículo: o feixe apaga
     if (!v.alive) { if (L && L.length) { for (const o of L.slice()) { cargoRelease(v, o, false); if (!o.isBuilding) { o.hp -= o.maxHp * .5; if (o.hp <= 0) destroyEnv(o, v.pos); } } } if (v.sline) v.sline.visible = false; continue; }
     if (C.sling) slingStep(v, C, dt); else bedStep(v, C, dt);
   }
@@ -7728,7 +7965,38 @@ function cargoZone(x, z, r = 15, name = 'heliponto') {
   CARGO.zones.push(q); return q;
 }
 // ---- modelos das cargas (uma Group por carga, para girar inteira)
-const RES_INFO = { minerio: { nome: 'minério', cor: '#c9772e' }, energia: { nome: 'energia', cor: '#36d6ff' }, municao: { nome: 'munição', cor: '#d8cf45' }, combustivel: { nome: 'combustível', cor: '#e2523a' } };
+const RES_INFO = { minerio: { nome: 'minério', cor: '#c9772e', item: 'pilha de cristais' }, energia: { nome: 'energia', cor: '#36d6ff', item: 'bateria gigante' }, municao: { nome: 'munição', cor: '#d8cf45', item: 'caixa de munição' }, combustivel: { nome: 'combustível', cor: '#e2523a', item: 'tanque de combustível' } };
+// 17/12: suprimentos soltos no mapa — cada recurso tem um objeto fácil de reconhecer (todos ~2,4 m, com faixa luminosa da cor do recurso)
+function mkSupply(res) {
+  const g = new THREE.Group(), cor = RES_INFO[res].cor, glow = new THREE.MeshStandardMaterial({ color: cor, emissive: cor, emissiveIntensity: .9, roughness: .4 });
+  g.add(box(2.4, .16, 2.4, M.dark, 0, .08, 0)); // palete
+  if (res === 'energia') { // bateria gigante: corpo escuro, faixa azul, polos + e −, raio na frente
+    const body = new THREE.MeshStandardMaterial({ color: '#1d2630', roughness: .45, metalness: .5 });
+    g.add(mesh(new THREE.CylinderGeometry(.95, .95, 2.2, 20), body, 0, 1.26, 0));
+    g.add(mesh(new THREE.CylinderGeometry(.97, .97, .55, 20, 1, true), glow, 0, 1.55, 0));
+    g.add(mesh(new THREE.CylinderGeometry(.3, .3, .3, 12), new THREE.MeshStandardMaterial({ color: '#d33', roughness: .4, metalness: .6 }), .38, 2.5, 0));
+    g.add(mesh(new THREE.CylinderGeometry(.3, .3, .3, 12), new THREE.MeshStandardMaterial({ color: '#888', roughness: .4, metalness: .8 }), -.38, 2.5, 0));
+    const bolt = new THREE.Shape([[0, .45], [-.22, -.02], [-.02, -.02], [-.14, -.45], [.22, .08], [.02, .08], [.12, .45]].map(([x, y]) => new THREE.Vector2(x, y)));
+    for (const s of [-1, 1]) { const b = mesh(new THREE.ShapeGeometry(bolt), glow, 0, 1.0, s * .97); if (s < 0) b.rotation.y = Math.PI; b.scale.setScalar(1.4); g.add(b); }
+  } else if (res === 'combustivel') { // tanque deitado vermelho, com tampa e alça
+    const red = new THREE.MeshStandardMaterial({ color: '#b8301f', roughness: .45, metalness: .45 });
+    const c = mesh(new THREE.CapsuleGeometry(.75, 1.4, 6, 16), red, 0, 1.0, 0); c.rotation.z = Math.PI / 2; g.add(c);
+    const band = mesh(new THREE.CylinderGeometry(.78, .78, .35, 16, 1, true), glow, 0, 1.0, 0); band.rotation.z = Math.PI / 2; g.add(band);
+    g.add(mesh(new THREE.CylinderGeometry(.18, .18, .35, 10), M.dark, .55, 1.85, 0));
+    for (const x of [-.7, .7]) g.add(box(.12, .9, 1.4, M.dark, x, .45, 0)); // berço
+  } else if (res === 'minerio') { // cristais laranja num caixote aberto
+    g.add(box(2.2, .7, 2.2, new THREE.MeshStandardMaterial({ color: '#5a4630', roughness: .9 }), 0, .5, 0));
+    const cr = new THREE.MeshStandardMaterial({ color: cor, emissive: cor, emissiveIntensity: .5, roughness: .25, metalness: .3, flatShading: true });
+    for (const [x, z, h, a] of [[0, 0, 1.9, 0], [-.55, .35, 1.3, .35], [.5, -.4, 1.4, -.3], [.45, .5, 1.0, .5], [-.5, -.45, 1.1, -.45]]) { const k = mesh(new THREE.ConeGeometry(.32, h, 6), cr, x, .85 + h / 2, z); k.rotation.z = a * .6; k.rotation.x = a * .4; g.add(k); }
+  } else { // munição: caixote verde-oliva com projéteis dourados em cima
+    g.add(box(2.2, 1.1, 1.6, new THREE.MeshStandardMaterial({ color: '#4c5a2e', roughness: .7, metalness: .2 }), 0, .71, 0));
+    g.add(box(2.24, .28, 1.64, glow, 0, 1.0, 0));
+    const brass = new THREE.MeshStandardMaterial({ color: '#d8b04a', roughness: .3, metalness: .85 });
+    for (let i = 0; i < 5; i++) { const x = -.8 + i * .4; g.add(mesh(new THREE.CylinderGeometry(.15, .15, .8, 10), brass, x, 1.66, 0)); g.add(mesh(new THREE.ConeGeometry(.15, .35, 10), brass, x, 2.23, 0)); }
+  }
+  const bea = mesh(new THREE.SphereGeometry(.16, 10, 8), new THREE.MeshBasicMaterial({ color: '#5dff9a' }), 0, 3.0, 0); g.add(bea); g.userData.beacon = bea;
+  return g;
+}
 function mkContainer(res) {
   const g = new THREE.Group(), body = new THREE.MeshStandardMaterial({ color: '#59633d', roughness: .75, metalness: .25 });
   g.add(box(3.4, 2.3, 2.3, body, 0, 1.15, 0));
@@ -7763,11 +8031,11 @@ function mkDrums() {
 // cria uma carga solta no chão (prop do cenário, tipo 'crate', que o feixe, a caçamba e o gancho reconhecem)
 function addCargo(kind, x, z, opt = {}) {
   const y = cargoGround({ x, z });
-  const g = kind === 'conteiner' ? mkContainer(opt.res || 'minerio') : kind === 'capsula' ? mkPod() : kind === 'caixapreta' ? mkBlackBox() : kind === 'tambor' ? mkDrums() : rbox(2.4, 2.4, 2.4, .35, M.camo, 0, 1.2, 0);
+  const g = kind === 'conteiner' ? mkContainer(opt.res || 'minerio') : kind === 'capsula' ? mkPod() : kind === 'caixapreta' ? mkBlackBox() : kind === 'tambor' ? mkDrums() : kind === 'suprimento' ? mkSupply(opt.res || 'municao') : rbox(2.4, 2.4, 2.4, .35, M.camo, 0, 1.2, 0);
   const root = g; if (kind === 'caixa') root.position.set(x, y + 1.2, z); else root.position.set(x, y, z);
   root.rotation.y = opt.rot ?? rand(0, TAU); shadowAll(root); world.add(root);
-  const dims = { conteiner: [2, 2.3], capsula: [1.9, 2.5], caixapreta: [1, 1.2], tambor: [1.4, 1.5], caixa: [1.4, 2.4] }[kind] || [1.4, 2.4];
-  const hp = { conteiner: 160, capsula: 140, caixapreta: 220, tambor: 40, caixa: 30 }[kind] || 30;
+  const dims = { conteiner: [2, 2.3], capsula: [1.9, 2.5], caixapreta: [1, 1.2], tambor: [1.4, 1.5], caixa: [1.4, 2.4], suprimento: [1.4, 2.6] }[kind] || [1.4, 2.4];
+  const hp = { conteiner: 160, capsula: 140, caixapreta: 220, tambor: 40, caixa: 30, suprimento: 400 }[kind] || 30;
   const o = addProp('crate', x, z, dims[0], dims[1], hp, [root], Object.assign({ cargo: kind, y, people: kind === 'capsula' ? 3 : 0 }, opt));
   const bea = root.userData && root.userData.beacon;
   if (bea) { o.beacon = bea; const red = kind === 'caixapreta'; smallStar(bea, red ? '#ff4a3a' : '#5dff9a', red ? 2.2 : 2, 10, () => (o.alive && ((G.time * (red ? 1.6 : 1.1)) % 1) < .45 ? .9 : 0), .1); }
@@ -7834,16 +8102,16 @@ function mxSite(dmin, dmax, o = {}) {
 function mxClear(x, z, r) { envQuery(x, z, r, o => { if (o.alive && !o.cargo && !o.prop) hideEnv(o); }); }
 // ---------- anel de entrega na beira da base, do lado do local (entra pela saída mais perto)
 function mxExit(a) { let best = BASE_EXITS[0], bd = 9; for (const e of BASE_EXITS) { const d = Math.abs(angDiff(e, a)); if (d < bd) { bd = d; best = e; } } return best; }
-function mxBaseRing(a) {
+function mxBaseRing(a, rr = 15) {
   const e = mxExit(a);
   for (const d of [86, 80, 92, 74, 98]) for (const off of [0, 7, -7, 14, -14]) {
     const b = e + off * DEG, x = Math.cos(b) * d, z = Math.sin(b) * d;
-    if (buildings.some(q => Math.hypot(q.pos.x - x, q.pos.z - z) < q.radius + 17)) continue;
+    if (buildings.some(q => Math.hypot(q.pos.x - x, q.pos.z - z) < q.radius + rr + 2)) continue;
     if (Object.values(PADS).some(p => Math.hypot(p[0] - x, p[1] - z) < 19)) continue;
     if (mxFlat(x, z, 12) > 3 || !mxDry(x, z, 10)) continue;
-    return { e, x, z, q: cargoZone(x, z, 15, 'base') };
+    return { e, x, z, q: cargoZone(x, z, rr, 'base') };
   }
-  const x = Math.cos(e) * 86, z = Math.sin(e) * 86; return { e, x, z, q: cargoZone(x, z, 15, 'base') };
+  const x = Math.cos(e) * 86, z = Math.sin(e) * 86; return { e, x, z, q: cargoZone(x, z, rr, 'base') };
 }
 // ---------- estrada: A* em grade de 10 m (mesma ideia da pista do MOBA, sem mexer nela) da boca da saída até o local
 function mxPlan(e, s) {
@@ -7952,9 +8220,9 @@ function mxSetup(m) {
 // t10: depósito de recursos (3 contêineres) longe da base
 function mxSetupRes(R) {
   const s = mxSite(R.dmin, R.dmax, { r: 18 }); mxClear(s.x, s.z, 26); MX.site = s;
-  MX.ring = mxBaseRing(s.a).q;
+  MX.ring = mxBaseRing(s.a, R.anel || 15).q;
   const kinds = R.kinds || ['minerio', 'energia', 'combustivel', 'municao'];
-  for (let i = 0; i < R.n; i++) { const a = i / R.n * TAU + rand(-.25, .25), r = 7 + rand(0, 2.5); addCargo('conteiner', s.x + Math.cos(a) * r, s.z + Math.sin(a) * r, { res: kinds[i % kinds.length], rot: a + Math.PI / 2 }); }
+  for (let i = 0; i < R.n; i++) { const a = i / R.n * TAU + rand(-.25, .25), r = 7 + rand(0, 2.5); addCargo('conteiner', s.x + Math.cos(a) * r, s.z + Math.sin(a) * r, { res: kinds[i % kinds.length], rot: a + Math.PI / 2, reforcado: !!R.reforcado }); }
   mxColumn(s.x, s.z, mxMat('colG'));
 }
 // t12: abrigos com cápsulas de evacuação (3 civis em cada)
@@ -8088,7 +8356,7 @@ function mxSetupJammers(J) {
 // ============================================================ inimigos capturados (torreta, tanque, helicóptero) e torre de interferência
 Object.assign(ENEMY, {
   eturret: { name: 'Torreta capturada', mass: 1e6, hp: 1800, atk: 40, radius: 5, size: 2, score: 600, air: false, hh: 3.2, mk: () => mxMkDef('turret', 3.2), ai: mxAiTurret },
-  etank: { name: 'Tanque capturado', mass: 60000, hp: 1300, atk: 60, radius: 4.8, size: 2, score: 600, air: false, hh: 1.6, mk: () => mxMkDef('tank', 1.6), ai: mxAiTank },
+  etank: { name: 'Tanque Jaguar capturado', mass: 60000, hp: 1300, atk: 60, radius: 4.8, size: 2, score: 600, air: false, hh: 1.6, mk: () => mxMkDef('tank', 1.6), ai: mxAiTank },
   eheli: { name: 'Helicóptero capturado', mass: 7000, hp: 800, atk: 40, radius: 5.2, size: 1.8, score: 500, air: true, hh: 1.5, mk: () => mxMkDef('heli', 1.5), ai: mxAiHeli },
   jammer: { name: 'Torre de interferência', mass: 1e6, hp: 480, atk: 30, radius: 6.5, size: 2.4, score: 400, air: false, hh: 8, mk: mxMkJammer, ai: mxAiJammer }
 });
@@ -8279,8 +8547,10 @@ function mxTaskTarget(e) {
 // ondas: tarefa ('comboio'), posição ('site', 'route', 'jam') e comboios de coletores (interceptação)
 function mxWave(w, list) {
   if (w.convoy) for (let i = 0; i < w.convoy; i++) { const n0 = enemies.length; spawnConvoy(); for (const e of enemies.slice(n0)) e.icp = true; if (MX.icp) MX.icp.spawned += enemies.length - n0; }
+  const hv = w.hunt && vehicles.find(v => v.kind === w.hunt && v.alive);
   for (const e of list) {
     if (w.task) e.task = w.task;
+    if (hv) { e.target = hv; e.hunt = hv; } // 17/12: vêm de longe caçar o veículo (ex.: o disco)
     if (!w.near || e.def.air) continue;
     let cx = 0, cz = 0, r0 = 50, r1 = 110;
     if (w.near === 'route' && MX.route) { const lead = MX.trucks.find(t => t.alive && !t.arrived), s = clamp((lead ? lead.s : 0) + rand(140, 260), 40, MX.route.len - 60);
@@ -8915,6 +9185,50 @@ function updateMarks() {
   }
   for (let i = n; i < MARKS.length; i++) MARKS[i].style.display = 'none';
 }
+// 17/12: missão de carga (disco): guia AZUL para onde ir — buscar a carga mais perto ou, carregando, voltar ao anel da base
+function cargoGuide() {
+  const ob = objectives.find(o => o.type === 'cargo' && !o.done); if (!ob || !player || !player.alive) return null;
+  const P = player.pos;
+  if ((player.load || []).some(c => c.cargo) && CARGO.zones.length) { let q = null, bd = 1e9; for (const z of CARGO.zones) { const d = Math.hypot(z.x - P.x, z.z - P.z); if (d < bd) { bd = d; q = z; } }
+    return { x: q.x, z: q.z, y: heightAt(q.x, q.z) + 3, txt: 'Leve até o anel da base', d: bd }; }
+  let best = null, bd = 1e9;
+  for (const c of CARGO.items) { if (!c.alive || c.carriedBy || (ob.what && c.cargo !== ob.what) || cargoZoneAt(c.x, c.z)) continue; const d = Math.hypot(c.x - P.x, c.z - P.z); if (d < bd) { bd = d; best = c; } }
+  return best ? { x: best.x, z: best.z, y: (best.y ?? heightAt(best.x, best.z)) + 2, txt: 'Buscar ' + cargoName(best), d: bd } : null;
+}
+// 17/12: HUD do feixe do Disco — "segure o botão direito" sobre a carga; raio X lateral do cone (posições reais); alerta de escape
+function beamCargoNear(v) { const H = clamp(v.pos.y - 1.6 - Math.max(heightAt(v.pos.x, v.pos.z), region.water), 4, 180), R = beamR1(H); let n = 0;
+  for (const o of CARGO.items) if (o.alive && !o.carried && !o.falling && !o.locked && Math.hypot(o.x - v.pos.x, o.z - v.pos.z) < R) n++; return n; }
+function updateBeamHud() {
+  let tip = $('beamTip'), xr = $('beamXray');
+  if (!tip) { tip = document.createElement('div'); tip.id = 'beamTip'; tip.style.cssText = 'position:fixed;left:50%;top:58%;transform:translateX(-50%);pointer-events:none;z-index:6;font:800 17px system-ui;color:#bff;text-shadow:0 0 4px #000,0 0 10px #000;padding:6px 14px;border-radius:10px;background:#0009;display:none;text-align:center'; document.body.appendChild(tip);
+    xr = document.createElement('canvas'); xr.id = 'beamXray'; xr.width = 220; xr.height = 190; xr.style.cssText = 'position:fixed;right:18px;bottom:205px;width:220px;height:190px;pointer-events:none;z-index:5;border:1px solid #5fe8ff66;border-radius:8px;background:#021014cc;display:none'; document.body.appendChild(xr); }
+  const v = player, on = G.state === 'play' && v && v.alive && v.kind === 'saucer';
+  if (!on) { tip.style.display = xr.style.display = 'none'; return; }
+  const L = v.load || [], holding = TR.on > .5, near = holding ? 0 : beamCargoNear(v);
+  if (TR.warn) { tip.style.display = ''; tip.style.color = Math.floor(G.time * 6) % 2 ? '#ff5040' : '#ffd0c0'; tip.textContent = '⚠ CARGA ESCAPANDO! Freie ou endireite o disco'; }
+  else if (L.length && cargoZoneAt(v.pos.x, v.pos.z)) { tip.style.display = ''; tip.style.color = '#7dff9a'; tip.textContent = 'Na área de entrega: desça um pouco e SOLTE O BOTÃO DIREITO'; }
+  else if (near) { tip.style.display = ''; tip.style.color = '#7dffd8'; tip.textContent = 'Carga abaixo: SEGURE O BOTÃO DIREITO para erguer'; }
+  else tip.style.display = 'none';
+  const show = holding || L.length || near; xr.style.display = show ? '' : 'none'; if (!show) return;
+  // raio X: corte vertical do cone visto de lado (eixo = direita da câmera); disco no topo, chão embaixo
+  const c = xr.getContext('2d'), W = xr.width, Hc = xr.height; c.clearRect(0, 0, W, Hc);
+  const gy = Math.max(heightAt(v.pos.x, v.pos.z), region.water), Hb = clamp(v.pos.y - 1.6 - gy, 4, 180), R1 = beamR1(Hb), top = 26, bot = Hc - 22, sy = (bot - top) / Hb, sx = Math.min(sy, (W / 2 - 14) / R1), cx = W / 2;
+  _xa.set(1, 0, 0).applyQuaternion(camera.quaternion); const ax = _xa.x, az = _xa.z, al = Math.hypot(ax, az) || 1;
+  c.fillStyle = 'rgba(80,255,220,.13)'; c.strokeStyle = 'rgba(120,255,230,.7)'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(cx - TR.R0 * sx, top); c.lineTo(cx + TR.R0 * sx, top); c.lineTo(cx + R1 * sx, bot); c.lineTo(cx - R1 * sx, bot); c.closePath(); c.fill(); c.stroke();
+  c.strokeStyle = '#7a8a80'; c.beginPath(); c.moveTo(4, bot); c.lineTo(W - 4, bot); c.stroke(); // chão
+  c.fillStyle = '#9ff'; c.beginPath(); c.ellipse(cx, top - 6, 22, 6, 0, 0, TAU); c.fill(); // disco
+  const plot = (o, carried) => { const dx = o.x - v.pos.x, dz = o.z - v.pos.z, lat = (dx * ax + dz * az) / al, dep = v.pos.y - 1.6 - (o.cy ?? o.y ?? gy);
+    const rad = Math.hypot(dx, dz), hh = clamp(dep, 0, Hb), rLoc = TR.R0 + (R1 - TR.R0) * hh / Hb, k = rad / Math.max(.1, rLoc), esc = TR.warn && TR.warn.o === o;
+    const px = cx + lat * sx, py = top + clamp(dep, -2, Hb + 4) * sy, s = Math.max(5, (o.cargo === 'conteiner' ? 6 : 3.5) * sx * .5);
+    c.fillStyle = esc ? (Math.floor(G.time * 8) % 2 ? '#ff3020' : '#ffe0d0') : !carried ? 'rgba(160,200,255,.5)' : k > .8 ? '#ffc830' : '#4dff8a';
+    c.fillRect(px - s, py - s * .7, 2 * s, 1.4 * s); if (!carried) { c.strokeStyle = '#cfe6ff'; c.strokeRect(px - s, py - s * .7, 2 * s, 1.4 * s); } };
+  for (const o of CARGO.items) if (o.alive && !o.carried && Math.hypot(o.x - v.pos.x, o.z - v.pos.z) < R1 * 1.6) plot(o, false);
+  for (const o of L) if (!o.isBuilding) plot(o, true);
+  c.font = '700 11px system-ui'; c.fillStyle = '#bff'; c.textAlign = 'left'; c.fillText('RAIO X DO FEIXE · ' + L.length + ' carga' + (L.length === 1 ? '' : 's'), 8, 14);
+  c.textAlign = 'right'; c.fillStyle = '#9ab'; c.fillText(Math.round(Hb) + ' m', W - 8, bot - 4);
+  if (TR.warn) { c.strokeStyle = Math.floor(G.time * 6) % 2 ? '#ff3020' : '#ffb0a0'; c.lineWidth = 4; c.strokeRect(2, 2, W - 4, Hc - 4); }
+}
+const _xa = new THREE.Vector3();
 function updateNextArrow() {
   let el = $('nextArrow');
   if (!el) {
@@ -8924,7 +9238,11 @@ function updateNextArrow() {
       + '<g id="naRot"><path d="M0,-16 L9,6 L0,1 L-9,6 Z" fill="currentColor" stroke="#000" stroke-opacity=".6"/></g></svg><div id="naTxt" style="margin-top:3px;padding:2px 8px;background:#000b;border-radius:9px;white-space:nowrap"></div>';
     document.body.appendChild(el);
   }
-  const e = G.state === 'play' && S.nextArrow !== false && !G.radarDown ? nextTarget() : null; // sem radar: sem seta
+  const on = G.state === 'play' && S.nextArrow !== false && !G.radarDown, cg = on ? cargoGuide() : null;
+  if (cg) { el.style.display = ''; _nq.copy(camera.quaternion).invert(); _na.set(cg.x, cg.y, cg.z).sub(camera.position).applyQuaternion(_nq);
+    $('naRot').setAttribute('transform', 'rotate(' + (Math.atan2(_na.x, -_na.z) / DEG).toFixed(1) + ')'); el.style.color = '#5aa8ff';
+    $('naTxt').textContent = cg.txt + ' · ' + (cg.d >= 1000 ? (cg.d / 1000).toFixed(1) + ' km' : Math.round(cg.d) + ' m'); return; }
+  const e = on ? nextTarget() : null; // sem radar: sem seta
   if (!e) { el.style.display = 'none'; return; }
   el.style.display = '';
   _nq.copy(camera.quaternion).invert(); _na.copy(centerOf(e, _na)).sub(camera.position).applyQuaternion(_nq);
@@ -8964,7 +9282,7 @@ function fire(v, wi) {
   // a arma sai para onde ela aponta de fato (torre/canhão ainda girando = tiro vai para a cruz, não para o círculo)
   if (w.kind !== 'missile' && v.gunDir && v.gunDir.lengthSq() > .5 && v.cls !== 'heli' && dir.angleTo(v.gunDir) > 2.5 * DEG) dir.copy(v.gunDir);
   let mTarget = null, mDirect = false, mAim = null, mB = null;
-  if (w.kind === 'missile') {
+  if (w.kind === 'missile' && !w.reto) {
     // todos lançam na direção da MIRA. Lançador de chão (Jaguar, Sucuri): sai reto pela mira e só sobe com alvo longe ou morro no caminho (14/12)
     const gl = v.cls === 'tank' && !w.orb;
     if (v.cls === 'tank' && w.orb) { dir.y = Math.max(dir.y, 0) + .1; dir.normalize(); } // a bola de energia sai rasante
@@ -8986,19 +9304,19 @@ function fire(v, wi) {
     }
   }
   let gTarget = null;
-  if (w.kind === 'bullet' && S.gunAssist > 0) {
+  if ((w.kind === 'bullet' || w.reto) && S.gunAssist > 0) {
     gTarget = G.sel && G.sel.alive && !G.sel.dying && G.sel.pos.distanceTo(from) < 1000 && _e.copy(G.sel.pos).sub(camera.position).normalize().angleTo(G.camDir) < 30 * DEG ? G.sel : gunAssistTarget(from, w.speed, v.vel); // quadrado branco manda
     if (gTarget) { leadPoint(gTarget, from, w.speed, v.vel, _ga); dir.copy(_ga.sub(from).normalize()); }
   }
   if (w.kind === 'shell') { const dist = G.aimPoint.distanceTo(from), t = dist / w.speed; dir.y += .5 * 9.8 * t * t / Math.max(dist, 1); dir.normalize(); }
   if (w.spread) { const s = G.bot ? w.spread * DEG : tierSpread(v, wi, w, gTarget, from); dir.x += rand(-s, s); dir.y += rand(-s, s); dir.z += rand(-s, s); dir.normalize(); } // rajada começa justa; cruz vermelha segura a dispersão
-  const vel = dir.clone().multiplyScalar(w.kind === 'missile' ? 45 : w.speed).add(v.vel);
+  const vel = dir.clone().multiplyScalar(w.kind === 'missile' && !w.reto ? 45 : w.speed).add(v.vel);
   if (w.volley) for (let k = 1; k < w.volley; k++) { // rajada: as outras pedras saem dos outros tubos, em leque
     const f2 = muzzleWorld(v, wi), d2 = dir.clone(); d2.applyAxisAngle(V3(0, 1, 0), (k - (w.volley - 1) / 2) * 3.2 * DEG); d2.y += (k % 2 ? .02 : -.01);
     spawnProjectile({ pos: f2, vel: d2.normalize().multiplyScalar(w.speed).add(v.vel), owner: 'p', kind: w.kind, dmg: w.dmg, splash: w.splash || 0, life: 7, gravity: 1, maxSpeed: w.speed, ice: true });
   }
   const p = spawnProjectile({ pos: from, vel, owner: 'p', kind: w.kind, dmg: w.dmg, splash: w.splash || 0, life: w.kind === 'bullet' ? 2.2 : w.kind === 'missile' ? 2.5 + MISSILE_RANGE / w.speed : 7, gravity: w.kind === 'shell' ? 1 : 0, maxSpeed: w.speed, orb: !!w.orb });
-  if (gTarget) p.gseek = gTarget;
+  if (gTarget && !w.reto) p.gseek = gTarget; if (w.reto) p.reto = true;
   if (!G.bot && (w.kind === 'bullet' || w.kind === 'shell')) { p.burst = tierSlice(v, wi, w); p.pl = true; } // nota: rajadas
   if (w.kind === 'missile') { p.target = mTarget; if (v.cls === 'tank') p.boost = w.orb ? .12 : mDirect ? .15 : .5; else if (v.cls === 'turret') p.boost = .45; p.direct = mDirect; if (mAim && !mTarget) { p.aimPt = mAim; p.aimB = mB; } if (w.fromBarrel) p.turn = 3.2; if (w.seek) p.turn = w.turn || 3.8; if (w.turn) p.small = true; if (w.orb) sfx('power', .5, v.pos); else sfx('missile', w.turn ? .45 : .8); if (!G.bot && mTarget) styleAdd(v.cls, 'msl', mTarget.pos.distanceTo(v.pos)); }
   else if (w.kind === 'shell') { sfx('cannon', 1); G.shake += .5; }
@@ -9152,9 +9470,9 @@ function updateCamera(dt) {
 // (dirs), inimigos mais certeiros e rápidos (heat) e combinações ar + terra.
 const MISSIONS = [
   { id: 't1', title: 'Calibração', vehicles: ['turret'], preset: 'Noite Ossari (retrô)', heat: .3, dirs: 1,
-    brief: 'Recruta, bem-vindo à Base Avançada Pico-7. Uma fila de drones explosivos vem de longe, um atrás do outro, a cerca de 70 km/h, direto na torre: os 10 chegam em 10 segundos. Assuma a Torreta AA Tupã e derrube todos antes que acertem.',
+    brief: 'Recruta, bem-vindo à Base Avançada Pico-7. Dez drones explosivos vêm de várias direções, rápidos como caças (cerca de 290 km/h), e mergulham direto na torre. Assuma a Torreta AA Tupã e derrube todos antes que acertem.',
     objectives: [{ type: 'kill', what: 'drone', n: 10, label: 'Destrua os 10 drones explosivos' }],
-    waves: [{ at: 1, spawn: { drone: { n: 10, stream: { dist: 800, kmh: 70, gap: 1, alt: 45 } } }, msg: 'Fila de drones explosivos a 800 m, vindo direto na torre!' }],
+    waves: [{ at: 1, spawn: { drone: { n: 10, stream: { dist: 1000, kmh: 290, gap: .8, alt: 55, leque: 70 } } }, msg: 'Drones explosivos a 1 km, rápidos como caças e espalhados: vão mergulhar na torre!' }],
     hints: [{ t: 1, txt: 'Mova o mouse para girar a torreta (ela segue a mira). Clique esquerdo dispara o canhão. Rajadas longas superaquecem: solte de vez em quando.' }, { t: 9, txt: 'Mísseis SAM: SEGURE o clique direito com o alvo na mira (ou a tecla E) com o alvo na mira até o anel fechar e aparecer TRAVADO; solte para disparar.' }, { t: 6, txt: 'Atenção: estes drones são explosivos. Quando piscam rápido, mergulham na torreta. Derrube antes!' }, { t: 18, txt: 'Mísseis recarregam sozinhos. Aperte G a qualquer momento para abrir o editor de gráficos e iluminação.' }] },
   { id: 't2', title: 'Primeiro Contato', vehicles: ['turret'], preset: 'Savana em faixas', heat: .4, dirs: 1,
     brief: 'Não eram meteoros. Naves desconhecidas atravessaram a órbita e mergulham em direção à serra. O comando confirma: são hostis. Segure a base com a torreta até a força aérea se reorganizar.',
@@ -9219,10 +9537,10 @@ const MISSIONS = [
   // Bigfoot, Buggy e Caça, até a Ofensiva Final com os 10 (teclas 1–9 e 0, na ordem da lista). Tipos novos: resgate de
   // recursos e de pessoas, escolta, recuperação, posição, base inimiga, interceptação e sabotagem.
   { id: 't10', title: 'O Disco', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Invasão violeta', heat: .5, dirs: 2, airDirs: 2, par: 330,
-    mx: { res: { n: 4, dmin: 330, dmax: 460 } },
-    brief: 'Os engenheiros religaram um disco Ossari intacto: o nosso quarto veículo, feito para carregar. Um depósito com 4 contêineres de recursos ficou isolado a uns 400 m da base (coluna verde no horizonte, anel tracejado no radar). Segure o botão direito sobre eles para erguê-los com o raio abdutor (cabem até 3 de uma vez) e solte dentro do anel verde na beira da base. Disco = 1, Helicóptero = 2, Tanque = 3, Torreta = 4.',
+    mx: { res: { n: 4, dmin: 660, dmax: 920, kinds: ['municao'], reforcado: true, anel: 32 } }, // 17/12: 2× mais longe, contêineres reforçados de munição, anel de entrega grande
+    brief: 'Os engenheiros religaram um disco Ossari intacto: o nosso quarto veículo, feito para carregar. Um depósito com 4 contêineres reforçados de munição ficou isolado a uns 800 m da base (siga a seta azul). Passe por cima deles e segure o botão direito para erguê-los com o raio abdutor (cabem até 3 de uma vez); volte pela seta azul e solte dentro do anel verde grande na beira da base. Disco = 1, Helicóptero = 2, Tanque = 3, Torreta = 4.',
     objectives: [{ type: 'cargo', what: 'conteiner', n: 3, label: 'Traga ao menos 3 dos 4 contêineres ao anel verde' }, { type: 'protect', min: .35, label: 'Mantenha a base acima de 35%' }],
-    waves: [{ at: 25, spawn: { drone: { n: 4, far: true }, buggy: 3 }, near: 'site', msg: 'Drones e Saqueadores farejando o depósito!' },
+    waves: [{ at: 25, spawn: { drone: { n: 4, far: true }, buggy: 3 }, hunt: 'saucer', msg: 'Drones e Saqueadores vindo de longe atrás do disco!' },
       { at: 'clear', delay: 10, after: 70, spawn: { fighter: 4, buggy: 3 }, msg: 'Caças Ossari: eles miram o disco carregado!' },
       { at: 'clear', delay: 10, after: 80, spawn: { crawler: 4, fighter: 3, saucer: 1 }, msg: 'Um disco Ossari quer a carga de volta!' }],
     hints: [{ t: 2, txt: 'Disco (1): roda do mouse sobe e desce. Clique esquerdo = raio. Segure o direito sobre a carga para erguer; soltar o botão larga tudo, então desça perto do chão antes de soltar. R = onda de choque (arrasa tudo em 75 m, inclusive o que é nosso).' },
@@ -9367,12 +9685,26 @@ const MISSIONS = [
 const ARCADE = { id: 'arcade', title: 'Arcade', arcade: true, objectives: [{ type: 'protect', min: .01, label: 'Proteja a base' }], waves: [] };
 // MOBA, fase de testes (botão MOBA do menu): por enquanto a pista com luzinhas e o local da base inimiga (B).
 // Teste livre: sem ondas e sem vitória — sai pelo Esc. Vários veículos, troca pelas teclas numéricas.
-const MOBA_TEST = { id: 'moba', cat: 'moba', title: 'MOBA · 3 contra 3', moba: true, pil: { B: 3 }, remote: true, preset: 'Noite Ossari (retrô)',
+const MOBA_TEST = { id: 'moba', cat: 'moba', title: 'MOBA · 3 contra 3', moba: true, cruz: true, pil: { B: 3 }, remote: true, preset: 'Noite Ossari (retrô)',
   vehicles: ['tank', 'bigfoot', 'heli', 'turret'],
   objectives: [{ type: 'protect', min: MOBA_FIM, label: 'Sua base' }, { type: 'baseB', label: 'Derrube a base inimiga' }], waves: [],
   hints: [{ t: 3, txt: 'Três contra três. O mapa à direita mostra as 3 pistas: azul à esquerda, vermelha no meio, verde à direita. Ande com a onda de robôs da pista, derrube as torres e depois a base. Cada torre tira 8% da base inimiga.' },
     { t: 22, txt: 'Abates rendem minério. Veículo destruído volta pela fábrica: aperte o número dele para passar na frente da fila, ou sair na hora se houver minério. Se você ficar parado, seu time luta com um a menos.' }] };
+// 4 jogadores: 2 contra 2, duas pistas e uma travessa com torre neutra no meio
+const MOBA_DUO = { id: 'moba2', cat: 'moba', title: 'MOBA · 2 contra 2', moba: true, duo: true, pil: { B: 2 }, remote: true, preset: 'Noite Ossari (retrô)',
+  vehicles: ['tank', 'heli', 'turret'],
+  objectives: [{ type: 'protect', min: MOBA_FIM, label: 'Sua base' }, { type: 'baseB', label: 'Derrube a base inimiga' }], waves: [],
+  hints: [{ t: 3, txt: 'Dois contra dois: duas pistas longas e uma travessa amarela ligando o meio delas. No meio da travessa há uma torre neutra: derrube-a (ou não deixe os Ossari ficarem perto dela) e o próximo par de superunidades sai só do seu lado.' }] };
+// 5 jogadores: fortaleza — 2 defendem (3 torres por pista, fábrica em dobro), 3 atacam com 12 minutos
+const MOBA_FORT = { id: 'moba5', cat: 'moba', title: 'MOBA · Fortaleza 3 contra 2', moba: true, fort: true, pil: { B: 2 }, remote: true, preset: 'Noite Ossari (retrô)',
+  vehicles: ['tank', 'bigfoot', 'heli', 'turret'],
+  objectives: [{ type: 'protect', min: MOBA_FIM, label: 'Sua base' }, { type: 'baseB', label: 'Derrube a fortaleza inimiga' }, { type: 'tempo', s: 720, label: 'Derrube a fortaleza em 12 minutos' }], waves: [],
+  hints: [{ t: 3, txt: 'Fortaleza: vocês são 3 atacando 2. A defesa tem 3 torres por pista e fabrica veículos em dobro. Vocês têm 12 minutos para derrubar a base dela.' }] };
 // 3 bases, uma pista por base, encontro no meio (modo para 3 pessoas; vagas vazias são robôs)
+// 17/12: da missão 10 em diante a base tem pista de voo e 3 caças Gavião (1 na tecla, 2 de ala da IA)
+for (const m of MISSIONS) if (/^t(1\d|2[0-2])$/.test(m.id)) { m.runway = true; if (m.trials) continue;
+  if (m.id === 't22') m.vehicles = m.vehicles.map(k => k === 'jet' ? 'gaviao' : k); else if (!m.vehicles.includes('gaviao') && m.vehicles.length < 10) m.vehicles.push('gaviao');
+  const n = m.vehicles.indexOf('gaviao') + 1; if (n) { const tx = ' Caça Gavião = ' + (n % 10) + ' (decola pela pista ao norte; mais 2 caças de ala da IA).'; if (m.papeis !== undefined) m.papeis += tx; else m.brief += tx; } }
 const MOBA_TRI = { id: 'moba3', cat: 'moba', title: 'MOBA · 3 bases', moba: true, hub: true, teams: 3, pil: { B: 2, C: 2 }, remote: true, preset: 'Noite Ossari (retrô)',
   vehicles: ['tank', 'heli', 'turret'],
   objectives: [{ type: 'protect', min: MOBA_FIM, label: 'Sua base' }, { type: 'aliancas', label: 'Seja a última base de pé' }], waves: [],
@@ -9390,7 +9722,8 @@ function startMission(m, arcadeVeh) {
   setTimeout(() => { if (G.noPreload) try { compileAll(); } catch (e) { } }, 0); // com a tela de carregamento, quem compila é o preloadMission
   setTimeout(() => { if (G.state === 'play') warmFx(); }, 120); // depois que céu, névoa e câmera da missão já estão prontos // pré-compila shaders: evita engasgos na 1ª explosão
   clearEntities(); cargoReset();
-  LANE.want = !!m.moba; LANE.teams = m.teams || 2; LANE.hub = !!m.hub; LANE.dip = !!m.dip; TEAM.on = LANE.teams > 2; dipReset(); if (DIP.el) { DIP.open = false; DIP.el.style.display = 'none'; } // MOBA: o mundo ganha a pista com luzinhas (e, no de alianças, 4 equipes)
+  LANE.want = !!m.moba; LANE.teams = m.teams || 2; LANE.hub = !!m.hub; LANE.dip = !!m.dip; LANE.duo = !!m.duo; LANE.cruz = !!m.cruz; LANE.fort = !!m.fort; TEAM.on = LANE.teams > 2; dipReset(); if (DIP.el) { DIP.open = false; DIP.el.style.display = 'none'; } // MOBA: o mundo ganha a pista com luzinhas (e, no de alianças, 4 equipes)
+  RW.on = !!m.runway && !m.moba && !m.arcade;
   buildWorld(NET.on ? NET.mapa : REGIONS[0]);
   for (const b of buildings) if (b.alive && b.stage === undefined) prepBuilding(b); // rombos + esqueleto prontos antes do 1º tiro (sem compilar shader no meio do combate)
   G.mission = m; G.mode = m.arcade ? 'arcade' : m.moba ? 'moba' : 'campaign'; wearSave(); wearLoad(m.id || 'arcade');
@@ -9399,8 +9732,10 @@ function startMission(m, arcadeVeh) {
   m.vehiclesUsed = list;
   vehicles.length = 0; G.tech = {}; // tecnologias são por missão: zera antes de criar os veículos (senão nasciam blindados)
   for (const k of list.slice(0, VEH_MAX)) createVehicle(k); // no máximo 10 (teclas 1–9 e 0)
+  if (RW.on && list.includes('gaviao')) for (const dz of [-8, 8]) { const w = createVehicle('gaviao'); w.pos.x -= 24; w.pos.z += dz; w.wing = true; } // ala: 2 caças da IA
   if (m.arcade) G.arcadeVeh = arcadeVeh;
   if (NET.on) netVehicles();
+  if (LANE.on) mobaFormation();
   player = vehicles[NET.on ? NET.me : 0]; G.shake = 0;
   buildFlares();
   setupCorridors(m.arcade ? { dirs: 3 } : m); clearSightlines(); G.vehPanel = false; setTimeout(() => { renderVehPanel(); renderAiPanel(); if (AIM.on) setAiMode(true); }, 0);
@@ -9422,6 +9757,7 @@ function startMission(m, arcadeVeh) {
   resetResources(); G.tech = {}; if (TECH.el) { TECH.open = false; TECH.el.style.display = 'none'; } hideBanner(); clearRepairs(); G.crashFail = null; G.rotorMsgT = 0; G.techs = 1; G.supOn = {}; G.failReason = ''; G.bossFloorMsg = false; G.coverBase = undefined; G.waveRot = 0; G.wavePincer = false; G.waveGround = undefined; // começa com 1 técnico
   RESC.on = false;
   try { mxSetup(m); } catch (err) { console.error('[missões] mxSetup', err); }
+  try { if (!m.arcade && !m.moba && (m.vehicles || []).includes('saucer')) supplyScatter(); } catch (err) { console.error('[missões] suprimentos', err); }
   try { coopSetup(m); } catch (err) { console.error('[cooperativa] coopSetup', err); }
   try { lwSetup(m); } catch (err) { console.error('[MOBA] lwSetup', err); LW.on = false; }
   if (m.moba && G.res) G.res.minerio = LANE.dip ? 200 : 100; // alianças: começa com 200 de minério para negociar
@@ -9483,8 +9819,8 @@ const GUIDES = {
   tank: { t: 'Tanque Jaguar', s: 'Blindado pesado. A torre gira com um pouco de atraso.', rows: [
     ['Mouse', 'A mira e a câmera seguem o cursor; a torre acompanha a 70°/s'],
     ['W A S D ou setas', 'Anda para onde a câmera olha (o casco vira sozinho; para trás ele dá ré)'],
-    ['Clique esquerdo', 'Metralhadora .50 (alcança qualquer altura)'],
-    ['Segurar clique direito', 'Míssil perseguidor pelo canhão: trave e solte'],
+    ['Clique esquerdo', 'Míssil reto pelo canhão: forte, vai onde você mira (com a mira automática)'],
+    ['Segurar clique direito', 'Míssil perseguidor pelo lança-mísseis do teto: trave e solte'],
     ['Q', 'Mira automática no alvo sob a mira'], ['Espaço', 'Freio de mão'], ['Z ou roda', 'Zoom 3× / 6×'],
     ['Cruz pequena', 'Para onde o canhão aponta agora (a torre ainda está girando)'],
     ['Dica', 'Saia da base e lute no corredor: assim o que você errar não cai nos prédios']] },
@@ -9517,6 +9853,11 @@ const GUIDES = {
     ['Segurar clique direito', 'Foguetes perseguidores: trave e solte'],
     ['Shift', 'Turbo para frente'], ['Z', 'Zoom (a roda é a altitude)'],
     ['Dica', 'Nunca fique parado sob fogo: desvie para o lado quando o tiro vier']] },
+  gaviao: { t: 'Caça Gavião', s: 'Decola pela pista ao norte da base. Nunca para no ar: ataque passando, faça a volta longe e passe de novo.', rows: [
+    ['Na pista', 'W acelera; acima de 60 m/s puxe o mouse para cima e ele decola'], ['Mouse', 'O nariz segue a mira, inclinando nas curvas'],
+    ['W · S', 'Motor: 70 a 140 m/s (no ar ele nunca para)'], ['A · D', 'Curva mais fechada para o lado'],
+    ['Clique esquerdo', 'Metralhadoras das asas: atiram para onde o nariz aponta'], ['Segurar clique direito', 'Mísseis (6): trave e solte'],
+    ['Pouso', 'Chegue baixo e devagar (S) alinhado com a pista; parado nela, rearma e conserta'], ['Dica', 'Mergulhe no alvo, atire, suba e volte para outra passada']] },
   jet: { t: 'Caça Lâmina (capturado)', s: 'Muito rápido e frágil. Não para no ar direito: ataque passando e saia.', rows: [
     ['W · S', 'Acelera · freia (até ~95 m/s; Shift = turbo)'], ['Mouse', 'O nariz segue a mira'],
     ['A · D', 'Desliza para os lados'], ['Roda · Espaço · C', 'Altitude'],
@@ -9550,7 +9891,7 @@ function closeGuide() {
   if (G.state === 'play' && !pauseOpen && !gfxOpen) { G.paused = false; lockPointer(); }
 }
 $('guideOk').onclick = closeGuide;
-function clearEntities() {
+function clearEntities() { MENU_BOLTS.length = 0;
   mxReset(); // missões 10+: comboio aliado, Mamute preso, defensores
   for (const e of enemies.slice()) removeEnemy(e);
   for (let i = projectiles.length - 1; i >= 0; i--) removeProjectile(projectiles[i], i);
@@ -9681,6 +10022,8 @@ function missionStep(dt) {
     if (o.type === 'waves' && waveIdx >= m.waves.length && hostiles() === 0) { o.done = true; radio('Objetivo concluído: ' + o.label); sfx('beep'); }
     if (o.type === 'aliancas' && TEAM.on && TEAM.ids.every(t => t === 'A' || !hostile('A', t) || teamIntegrity(t) < fimBase())) { o.done = true; radio(LANE.dip ? 'VITÓRIA: só restam você e seus aliados!' : 'VITÓRIA: a sua é a última base de pé!'); if (LANE.dip) showHint('Vitória! As equipes inimigas caíram. As alianças continuam: fique de olho em quem quer trair.'); sfx('power', 1); }
     if (o.type === 'baseB' && BASE_B.on && baseBIntegrity() < MOBA_FIM) { o.done = true; radio('BASE INIMIGA DESTRUÍDA!'); sfx('power', 1); }
+    if (o.type === 'tempo' && !o.done) { if (objectives.some(q => q.type === 'baseB' && q.done)) o.done = true; else if (LW.on && LW.time > o.s && !G.ended) { G.failT = 2.5; G.failReason = 'A fortaleza resistiu aos ' + Math.round(o.s / 60) + ' minutos.'; G.ended = true; }
+      else if (LW.on) { const rest = Math.max(0, o.s - LW.time); o.label = 'Derrube a fortaleza: faltam ' + Math.floor(rest / 60) + ':' + String(Math.floor(rest % 60)).padStart(2, '0'); } }
     if ((o.type === 'rescue' && RESC.saved >= o.n) || (o.type === 'supply' && RESC.crates >= o.n) || ((o.type === 'drop' || o.type === 'abduct') && o.prog >= o.n)) { o.done = true; radio('Objetivo concluído: ' + o.label); sfx('beep'); }
     if ((o.type === 'cargo' && (CARGO.got[o.what] || 0) >= o.n) || (o.type === 'people' && CARGO.people >= o.n) || (o.type === 'move' && o.moved)) { o.done = true; radio('Objetivo concluído: ' + o.label); sfx('beep'); }
     if (!G.ended && !o.done) { // carga que não dá mais para completar: falha
@@ -9760,7 +10103,7 @@ function endMission(win) {
   } else { $('resTitle').textContent = 'Missão fracassada'; text = G.failReason || ''; }
   if (m.moba) { $('resTitle').textContent = win ? 'Vitória' : 'Derrota'; text = win ? 'A base inimiga caiu em ' + fmtTime(G.time) + '.' : 'A sua base caiu. As torres e as ondas sozinhas não seguram: o time precisa dos três lutando.'; }
   $('resText').textContent = text;
-  const NM = { turret: 'Torreta', tank: 'Tanque', heavy: 'Mamute', heli: 'Helicóptero', aadrone: 'Torre antidrone', hover: 'Aerodeslizador', jet: 'Caça', drone: 'Drone', saucer: 'Disco', corisco: 'Buggy Corisco', bigfoot: 'Bigfoot' };
+  const NM = { gaviao: 'Caça Gavião', turret: 'Torreta', tank: 'Jaguar', heavy: 'Mamute', heli: 'Helicóptero', aadrone: 'Torre antidrone', hover: 'Aerodeslizador', jet: 'Caça', drone: 'Drone', saucer: 'Disco', corisco: 'Buggy Corisco', bigfoot: 'Bigfoot' };
   const aiRows = Object.entries(G.ai || {}).map(([k, a]) => ['IA ' + (NM[k] || k), a.kills + ' abates · ' + (a.shots ? Math.round(Math.min(1, a.hits / a.shots) * 100) : 0) + '% precisão']);
   const rows = [['Tempo', fmtTime(G.time)], ['Abates', G.kills], ['Precisão (você)', acc + '%'], ...aiRows, ['Integridade da base', integ + '%'], ['Pontos', G.score]];
   if (m.arcade) rows.splice(1, 0, ['Onda alcançada', G.wave]);
@@ -9894,7 +10237,7 @@ function updateHud(dt) {
   $('w2').innerHTML = `<span>${W[1].name}</span><b>${v.wOff && v.wOff[1] ? '<span style="color:#ff6a5a">DESTRUÍDO</span>' : wtxt(1)}</b>`;
   { const w3 = $('w3'); w3.style.display = W[2] ? '' : 'none'; if (W[2]) w3.innerHTML = `<span>${W[2].name}</span><b>${wtxt(2)}</b>`; }
   const extra = G.mode === 'arcade' ? `Onda ${G.wave} · ${G.score} pts` : fmtTime(G.time) + ' · ' + G.score + ' pts';
-  $('spd').innerHTML = `<span>${v.fuel !== undefined ? '<b style="color:' + (v.fuel < .2 ? '#ff6a5a' : '#ffd27a') + '">⛽ ' + Math.round(v.fuel * 100) + '%</b> · ' : ''}${v.cls === 'heli' ? 'Alt ' + Math.round(v.pos.y - heliGround(v) + 2) + ' m · alvo ' + Math.round((v.altT ?? 0)) + ' m' : v.cls === 'tank' ? Math.round(Math.abs(v.speed) * 3.6) + ' km/h' + (v.pax && RESC.on ? ' · passageiros ' + v.pax.length + '/6' : '') : ''}${v.load && v.load.length ? ` · <b style="color:${cargoFill(v) >= .75 && v.kind === 'saucer' ? '#ffb04a' : '#9dffc0'}">carga ${v.load.length} (${v.kind === 'saucer' ? loadV(v) + '/' + BEAM.slots + ' vagas, ' : ''}${tons(loadW(v))}/${CARRY[v.kind].cap} t)</b>` : ''}${v.rapid > 0 ? ' · cadência dupla' : ''}</span><b>${extra}</b>`;
+  $('spd').innerHTML = `<span>${v.fuel !== undefined ? '<b style="color:' + (v.fuel < .2 ? '#ff6a5a' : '#ffd27a') + '">⛽ ' + Math.round(v.fuel * 100) + '%</b> · ' : ''}${v.def.plane ? Math.round(v.spd * 3.6) + ' km/h · Alt ' + Math.round(v.pos.y - heightAt(v.pos.x, v.pos.z)) + ' m' + (v.onGround ? (v.spd > 60 ? ' · <b style="color:#7dffa8">PUXE O MOUSE PARA DECOLAR</b>' : ' · na pista') : v.pullUp ? ' · <b style="color:#ff7a6a">SUBINDO: CHÃO À FRENTE</b>' : '') : v.cls === 'heli' ? 'Alt ' + Math.round(v.pos.y - heliGround(v) + 2) + ' m · alvo ' + Math.round((v.altT ?? 0)) + ' m' : v.cls === 'tank' ? Math.round(Math.abs(v.speed) * 3.6) + ' km/h' + (v.pax && RESC.on ? ' · passageiros ' + v.pax.length + '/6' : '') : ''}${v.load && v.load.length ? ` · <b style="color:${cargoFill(v) >= .75 && v.kind === 'saucer' ? '#ffb04a' : '#9dffc0'}">carga ${v.load.length} (${v.kind === 'saucer' ? loadV(v) + '/' + BEAM.slots + ' vagas, ' : ''}${tons(loadW(v))}/${CARRY[v.kind].cap} t)</b>` : ''}${v.rapid > 0 ? ' · cadência dupla' : ''}</span><b>${extra}</b>`;
   const ol = $('objList');
   ol.innerHTML = '';
   for (const o of objectives) {
@@ -9986,7 +10329,8 @@ function drawRadar() {
   };
   if (LANE.on && LANE.pts.length) { // MOBA: as pistas como faixas contínuas, cada uma na sua cor (o anel de alcance é que é tracejado) e o local da base inimiga (B)
     c.lineCap = c.lineJoin = 'round'; for (const pa of LANE.paths) { c.beginPath(); for (let i = 0; i < pa.pts.length; i += 4) { const [x, y] = toR(pa.pts[i]); if (i) c.lineTo(x, y); else c.moveTo(x, y); }
-      c.strokeStyle = pa.hex; c.globalAlpha = .4; c.lineWidth = 8 * K; c.stroke(); c.globalAlpha = 1; c.lineWidth = 3 * K; c.stroke(); } c.globalAlpha = 1; c.lineCap = 'butt'; c.lineJoin = 'miter';
+      c.strokeStyle = pa.hex; c.globalAlpha = .4; c.lineWidth = 8 * K; c.stroke(); c.globalAlpha = 1; c.lineWidth = 3 * K; c.stroke(); }
+    for (const T of LANE.travs || []) { c.beginPath(); T.pts.forEach((p, i) => { if (i % 4) return; const [x, y] = toR(p); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.strokeStyle = LANE_CORES[3].hex; c.setLineDash([5 * K, 4 * K]); c.lineWidth = 2.5 * K; c.stroke(); c.setLineDash([]); } c.globalAlpha = 1; c.lineCap = 'butt'; c.lineJoin = 'miter';
     for (const T of XBASES) { if (!T.on) continue; const [bx, by] = toR(T), ally = !hostile('A', T.team); // cada base da IA: anel e letra na cor da equipe (aliada: anel duplo)
       c.strokeStyle = TEAM.on ? TEAM.hex[T.team] : 'rgba(255,70,50,.95)'; c.lineWidth = 2 * K; c.beginPath(); c.arc(bx, by, 6 * K, 0, TAU); c.stroke();
       if (ally) { c.beginPath(); c.arc(bx, by, 9 * K, 0, TAU); c.stroke(); }
@@ -9998,13 +10342,15 @@ function drawRadar() {
     const [zx, zy] = toR(RESC.zone); c.strokeStyle = '#4dff8a'; c.lineWidth = 2 * K; c.beginPath(); c.arc(zx, zy, 6 * K, 0, TAU); c.stroke();
     c.fillStyle = '#4dff8a'; for (const u of INF.units) if (u.role === 'civil' && u.civ && u.civ.st === 'wait') { const [x, y] = toR(u.m.position); c.beginPath(); c.arc(x, y, 2.6 * K, 0, TAU); c.fill(); } }
   if (CARGO.zones.length) { // carga: anel de entrega verde e cada carga (cor pelo tipo; a que está sendo levada fica menor)
+    { const cg = cargoGuide(); if (cg) { let [gx, gy] = toR(cg); const gl = Math.hypot(gx, gy), lim = R - 7 * K; if (gl > lim) { gx *= lim / gl; gy *= lim / gl; } // objetivo em AZUL (preso na borda se longe)
+      const pu = 1 + .25 * Math.sin(G.time * 5); c.strokeStyle = '#4aa3ff'; c.fillStyle = 'rgba(74,163,255,.35)'; c.lineWidth = 2.4 * K; c.beginPath(); c.arc(gx, gy, 6.5 * K * pu, 0, TAU); c.fill(); c.stroke(); } }
     for (const q of CARGO.zones) { const [zx, zy] = toR(q); c.strokeStyle = '#4dff8a'; c.lineWidth = 2 * K; c.beginPath(); c.arc(zx, zy, 6 * K, 0, TAU); c.stroke(); }
     for (const o of CARGO.items) { if (!o.alive) continue; const [x, y] = toR(o), q = (o.carriedBy ? 1.8 : 2.8) * K; c.fillStyle = o.cargo === 'capsula' ? '#5dff9a' : o.cargo === 'caixapreta' ? ((G.time * 2) % 1 < .6 ? '#ff5a3a' : '#7a2a1a') : o.res ? RES_INFO[o.res].cor : '#e8d27a'; c.fillRect(x - q, y - q, 2 * q, 2 * q); } }
   if (TRIAL.on) for (const t of TRIAL.targets) { if (t.done) continue; const [x, y] = toR(t); c.strokeStyle = '#ff5a3a'; c.lineWidth = 2 * K; c.beginPath(); c.arc(x, y, 4 * K, 0, TAU); c.stroke(); c.beginPath(); c.arc(x, y, 1.5 * K, 0, TAU); c.stroke(); }
-  // rampas de salto: setinha amarela apontando para onde se pula
-  for (const r of RAMPS) if (r.alive) { const [x0, y0] = toR(_rr0.set(r.sx, 0, r.sz)), [x1, y1] = toR(_rr1.set(r.sx + r.fx * r.L, 0, r.sz + r.fz * r.L));
-    let dx = x1 - x0, dy = y1 - y0; const l = Math.hypot(dx, dy) || 1, s = 5 * K; dx = dx / l * s; dy = dy / l * s; const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    c.fillStyle = '#e8b21c'; c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = K; c.beginPath(); c.moveTo(cx + dx, cy + dy); c.lineTo(cx - dx - dy * .75, cy - dy + dx * .75); c.lineTo(cx - dx + dy * .75, cy - dy - dx * .75); c.closePath(); c.fill(); c.stroke(); }
+  // rampas de salto (17/12): seta cinza-clara para onde se pula, só quando a missão pede um caminho (e no MOBA); em defesa, nada
+  if (LANE.on || objectives.some(o => RAMP_GUIA.has(o.type))) for (const r of RAMPS) if (r.alive) { const [x0, y0] = toR(_rr0.set(r.sx, 0, r.sz)), [x1, y1] = toR(_rr1.set(r.sx + r.fx * r.L, 0, r.sz + r.fz * r.L));
+    let dx = x1 - x0, dy = y1 - y0; const l = Math.hypot(dx, dy) || 1, s = 4.5 * K; dx = dx / l * s; dy = dy / l * s; const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    c.fillStyle = 'rgba(214,220,214,.8)'; c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = K; c.beginPath(); c.moveTo(cx + dx, cy + dy); c.lineTo(cx - dx - dy * .7, cy - dy + dx * .7); c.lineTo(cx - dx * .4, cy - dy * .4); c.lineTo(cx - dx + dy * .7, cy - dy - dx * .7); c.closePath(); c.fill(); c.stroke(); }
   mxRadar(c, toR, K, R);
   // prédio do Radar destruído: o minimapa perde os inimigos (fica com estática e um X)
   const radarDown = false; // (radar destruído já saiu lá em cima, com a tela parada)
@@ -10310,7 +10656,7 @@ function openBrief(m) {
 }
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-go],[data-act],[data-arcade],[data-moba]'); if (!t) return;
-  if (t.dataset.moba) { audioInit(); startMission(t.dataset.moba === '4' ? MOBA_ALI : t.dataset.moba === '3' ? MOBA_TRI : MOBA_TEST); lockPointer(); return; } // MOBA (fase de testes ou alianças) direto do menu
+  if (t.dataset.moba) { audioInit(); startMission({ 4: MOBA_ALI, 3: MOBA_TRI, 2: MOBA_DUO, 5: MOBA_FORT }[t.dataset.moba] || MOBA_TEST); lockPointer(); return; } // MOBA (fase de testes ou alianças) direto do menu
   audioInit();
   if (t.dataset.go) { if (t.dataset.go === 'sCampaign') renderCampaign(); if (t.dataset.go === 'sArcade') $('arcadeBest').textContent = 'Recorde: ' + store.get('ch_arcade', 0) + ' pontos'; if (t.dataset.go === 'sHelp') helpBack = G.state === 'play' ? 'sPause' : 'sMenu'; showScreen(t.dataset.go); }
   if (t.dataset.act === 'gfx') toggleGfx(true);
@@ -10940,7 +11286,7 @@ function frame() {
   if (running && AIM.on && AIM.speed > 1) simStep(Math.round((AIM.speed - 1) * Math.max(1, dt * 30)));
   if ((G.aiPT = (G.aiPT || 0) + 1) % 20 === 0) renderAiPanel(true);
   if (G.state === 'play' && !G.paused) approachAlerts(dt);
-  updateAiBeams(); updateNextArrow(); updateMarks(); updateCamFill();
+  updateAiBeams(); updateNextArrow(); updateBeamHud(); updateMarks(); updateCamFill();
   if (G.state === 'play' && player && player.alive && S.gunAssist > 0 && player.def.weapons.some(w => w.kind === 'bullet')) { // cruz fica vermelha e se fecha: rajada vai perseguir
     const on = !!gunAssistTarget(camera.position, 600, player.vel); if (on !== G.magOn) { G.magOn = on; $('cross').classList.toggle('mag', on); } }
   if (running) {
@@ -11022,11 +11368,11 @@ function netBegin() {
   const m = netMission(s.modo, s.missao), rost = s.jog.map(j => ({ id: j.id, nick: j.nick, eq: j.eq, kind: j.veic }));
   const ai = s.modo === 'coop' ? m.vehicles.filter(k => Rede.VEIC_REDE.concat('turret').includes(k) && !rost.some(r => r.kind === k) && (k === 'turret' || s.veics.includes(k))) : ['turret'];
   for (const k of ai) rost.push({ id: 'H', nick: '', eq: 'A', kind: k, ai: true });
-  const bots = {}; if (s.modo === 'moba' || s.modo === 'moba3') { const T = s.modo === 'moba' ? ['A', 'B'] : ['A', 'B', 'C'], per = s.modo === 'moba' ? Math.ceil(s.max / 2) : s.max > 3 ? 2 : 1; for (const t of T) bots[t] = Math.max(0, per - s.jog.filter(j => j.eq === t).length); } // vagas vazias: pilotos-robô
+  const bots = {}; if (['moba', 'moba2', 'moba3', 'moba5'].includes(s.modo)) { const T = s.modo === 'moba3' ? ['A', 'B', 'C'] : ['A', 'B'], per = t => s.modo === 'moba' ? Math.ceil(s.max / 2) : s.modo === 'moba2' ? 2 : s.modo === 'moba5' ? (t === 'A' ? 3 : 2) : s.max > 3 ? 2 : 1; for (const t of T) bots[t] = Math.max(0, per(t) - s.jog.filter(j => j.eq === t).length); } // vagas vazias: pilotos-robô
   const cfg = { k: 'comeca', bots, modo: s.modo, missao: s.missao, mapa: s.mapa, clima: s.clima, seed: 1 + (Math.random() * 1e9 | 0), rost: rost.slice(0, VEH_MAX) };
   Rede.partida(true); Rede.manda(cfg); netStart(cfg);
 }
-const netMission = (modo, id) => modo === 'moba' ? MOBA_TEST : modo === 'moba3' ? MOBA_TRI : modo === 'moba4' ? MOBA_ALI : COOP.find(m => m.id === id) || MISSIONS.find(m => m.id === id && NET_COOP.includes(m.id)) || MISSIONS.find(m => m.id === 't3');
+const netMission = (modo, id) => modo === 'moba' ? MOBA_TEST : modo === 'moba2' ? MOBA_DUO : modo === 'moba5' ? MOBA_FORT : modo === 'moba3' ? MOBA_TRI : modo === 'moba4' ? MOBA_ALI : COOP.find(m => m.id === id) || MISSIONS.find(m => m.id === id && NET_COOP.includes(m.id)) || MISSIONS.find(m => m.id === 't3');
 function netStart(c) {
   if (!c || !Array.isArray(c.rost) || !Number.isFinite(c.seed) || c.rost.length > VEH_MAX || c.rost.some(r => !r || !Object.hasOwn(MAKE, r.kind) || !(c.modo === 'moba3' ? ['A', 'B', 'C'] : ['A', 'B']).includes(r.eq))) return;
   const host = Rede.R.dono, me = c.rost.findIndex(r => r.id === Rede.R.eu); if (me < 0) return;
@@ -11048,6 +11394,22 @@ function netStart(c) {
   hideBanner(); showBanner('ESPERANDO OS OUTROS JOGADORES');
 }
 // chamado dentro do startMission, logo depois de criar os veículos: dono, equipe e vaga de cada um
+// 17/12: MOBA — cada equipe nasce em fila na frente da própria base, todos virados para a base inimiga (ou o centro, no mapa de 3)
+function mobaFormation() {
+  const groups = {}; for (const v of vehicles) { if (VEH[v.kind].cls === 'turret') continue; (groups[v.team || 'A'] ||= []).push(v); }
+  for (const tm in groups) {
+    const B = tm === 'A' ? { x: 0, z: 0 } : baseOf(tm); if (!B) continue;
+    let tx, tz; if (LANE.hub && LANE.hubP) { tx = LANE.hubP.x; tz = LANE.hubP.z; }
+    else { let bd = 1e9; for (const o of [{ team: 'A', x: 0, z: 0 }, ...XBASES.filter(T => T.on)]) { if (!hostile(tm, o.team)) continue; const d = Math.hypot(o.x - B.x, o.z - B.z); if (d < bd) { bd = d; tx = o.x; tz = o.z; } } }
+    if (tx === undefined) continue;
+    const dl = Math.hypot(tx - B.x, tz - B.z) || 1, fx = (tx - B.x) / dl, fz = (tz - B.z) / dl, yaw = Math.atan2(fx, fz), L = groups[tm];
+    const free = (x, z) => !buildings.some(b => b.alive && Math.hypot(b.pos.x - x, b.pos.z - z) < b.radius + 7);
+    let d0 = 62; for (; d0 < 120; d0 += 6) { let ok = true; for (let i = 0; i < L.length && ok; i++) { const o = (i - (L.length - 1) / 2) * 13; ok = free(B.x + fx * d0 - fz * o, B.z + fz * d0 + fx * o); } if (ok) break; }
+    L.forEach((v, i) => { const o = (i - (L.length - 1) / 2) * 13, x = B.x + fx * d0 - fz * o, z = B.z + fz * d0 + fx * o;
+      v.pos.y += heightAt(x, z) - heightAt(v.pos.x, v.pos.z); v.pos.x = x; v.pos.z = z; v.yaw = v.aimYaw = v.turYaw = yaw;
+      if (v.cls === 'tank' && v.m.hull) v.m.hull.rotation.y = yaw; else v.group.rotation.y = yaw; v.pad = [x, z, yaw]; });
+  }
+}
 function netVehicles() { vehicles.forEach((v, i) => netDress(v, i)); }
 function netDress(v, i) {
   const r = NET.rost[i]; v.ni = i; v.gen = v.gen || 0; v.nick = r.nick; v.team = netSw(r.eq); v.net = i === NET.me || (r.ai && NET.host) ? null : r.ai ? 'H' : r.id; v.nj = null;
@@ -11357,7 +11719,7 @@ const netHelpD = (p, v) => Math.hypot(p[0] - v.pos.x, p[1] - v.pos.z) < 16 && v.
 function netTip() { if (!NET.on || NET.modo !== 'coop' || !player || !player.alive) return ''; const v = vehicles.find(o => o !== player && o.nick && !o.alive && o.net !== 'fora' && netHelpD(o.fell || [o.pos.x, o.pos.z], player)); return v ? 'Socorrendo ' + v.nick + '… fique parado aqui' : ''; }
 
 // ---- telas: lista de salas e sala de espera
-const MODO_NOME = { coop: 'Campanha em conjunto', moba: 'MOBA · 2 equipes (até 3 contra 3)', moba3: 'MOBA · 3 bases (uma pista cada)', moba4: 'MOBA · Alianças' };
+const MODO_NOME = { coop: 'Campanha em conjunto', moba: 'MOBA · 2 equipes (até 3 contra 3)', moba2: 'MOBA · 2 contra 2 (duas pistas)', moba5: 'MOBA · Fortaleza (3 atacam, 2 defendem)', moba3: 'MOBA · 3 bases (uma pista cada)', moba4: 'MOBA · Alianças' };
 const el = (tag, cls, txt) => { const d = document.createElement(tag); if (cls) d.className = cls; if (txt !== undefined) d.textContent = txt; return d; };
 const misNome = id => { const m = COOP.find(q => q.id === id) || MISSIONS.find(q => q.id === id); return m ? m.title : ''; };
 let netBusy = false;
@@ -11403,14 +11765,14 @@ function netRoom() {
   $('salaCfg').classList.toggle('hidden', !dono); $('salaModoTxt').classList.toggle('hidden', dono);
   if (dono) { $('cfgModo').value = s.modo; $('cfgMis').value = s.missao; $('cfgMis').disabled = s.modo !== 'coop'; for (const o of $('cfgMis').options) { const ok = coopFree(o.value); o.disabled = !ok; o.textContent = (ok ? '' : '🔒 ') + o.dataset.t; } $('cfgMax').value = s.max; $('cfgMapa').value = s.mapa; $('cfgClima').value = s.clima; for (const c of $('cfgVeics').querySelectorAll('input')) { c.checked = s.veics.includes(c.value); c.disabled = c.checked && s.veics.length === 1; } }
   const b = $('salaJog'); b.textContent = '';
-  for (let i = 0; i < Math.min(6, s.max); i++) { const j = s.jog[i], r = el('div', 'vaga' + (j ? '' : ' livre') + (j && j === eu ? ' eu' : '')); if (!j) { r.textContent = s.modo === 'moba' || s.modo === 'moba3' ? 'Vaga livre (entra um piloto-robô)' : 'Vaga livre'; b.appendChild(r); continue; }
+  for (let i = 0; i < Math.min(6, s.max); i++) { const j = s.jog[i], r = el('div', 'vaga' + (j ? '' : ' livre') + (j && j === eu ? ' eu' : '')); if (!j) { r.textContent = ['moba', 'moba2', 'moba3', 'moba5'].includes(s.modo) ? 'Vaga livre (entra um piloto-robô)' : 'Vaga livre'; b.appendChild(r); continue; }
     const v = VEH[j.veic]; const nm = el('b', '', Rede.limpo(j.nick, 18) + (j.dono ? ' ★' : '')); r.append(nm, el('span', j.eq === 'A' ? 'eqA' : 'eqB', 'Equipe ' + (['A', 'B', 'C'].includes(j.eq) ? j.eq : 'A')), el('span', '', v ? v.name : ''), el('span', j.dono || j.pronto ? 'ok' : 'esp', j.dono ? 'Dono' : j.pronto ? 'Pronto' : 'Escolhendo'), el('span', 'ms', j.dono ? '' : (+j.ping || 0) + ' ms'));
     if (dono && !j.dono) { const x = el('button', '', 'Retirar'); x.onclick = () => Rede.expulsa(j.id); r.appendChild(x); } b.appendChild(r); }
   for (const o of $('meuVeic').options) o.hidden = o.disabled = !(Array.isArray(s.veics) && s.veics.includes(o.value));
-  if (eu) { $('meuVeic').value = eu.veic; $('meuEq').value = eu.eq; } $('meuEq').disabled = dono || (s.modo !== 'moba' && s.modo !== 'moba3'); for (const o of $('meuEq').options) if (o.value === 'C') o.hidden = o.disabled = s.modo !== 'moba3'; for (const o of $('cfgMax').options) o.hidden = o.disabled = +o.value > (s.modo === 'coop' || s.modo === 'moba4' ? 4 : 6);
+  if (eu) { $('meuVeic').value = eu.veic; $('meuEq').value = eu.eq; } $('meuEq').disabled = dono || !['moba', 'moba2', 'moba3', 'moba5'].includes(s.modo); for (const o of $('meuEq').options) if (o.value === 'C') o.hidden = o.disabled = s.modo !== 'moba3'; for (const o of $('cfgMax').options) o.hidden = o.disabled = +o.value > (s.modo === 'coop' || s.modo === 'moba4' ? 4 : 6);
   const falta = s.jog.filter(j => !j.dono && !j.pronto).length, so = s.jog.length < 2, g = $('btnSalaGo');
   g.textContent = dono ? so ? 'Esperando alguém entrar' : falta ? 'Esperando ' + falta + (falta > 1 ? ' jogadores ficarem prontos' : ' jogador ficar pronto') : 'Começar a partida' : eu && eu.pronto ? 'Pronto! (clique para voltar atrás)' : 'Estou pronto'; g.disabled = dono ? so || !!falta : false;
-  $('salaDica').textContent = s.modo === 'moba' ? 'O dono joga na equipe A. Os outros escolhem A (juntos) ou B (contra), até 3 de cada lado. Vaga vazia vira piloto-robô.' : s.modo === 'moba3' ? 'Três bases, cada uma por si. Escolha A, B ou C (até 2 em cada). A última base de pé vence. Vaga vazia vira piloto-robô.' : s.modo === 'moba4' ? 'Todos na equipe A, contra três equipes do computador. Só o dono negocia alianças (tecla J).' : (m => m ? m.brief + ' ' + m.papeis : 'Todos contra os Ossari. Quanto mais jogadores, maiores as ondas.')(COOP.find(q => q.id === s.missao));
+  $('salaDica').textContent = s.modo === 'moba2' ? 'Duas pistas e uma travessia com a torre neutra no meio. Equipe A ou B, até 2 de cada lado. Vaga vazia vira piloto-robô.' : s.modo === 'moba5' ? 'A equipe A (até 3) ataca a fortaleza da B (até 2), que tem torres a mais e fábrica em dobro. A B vence se segurar 12 minutos.' : s.modo === 'moba' ? 'O dono joga na equipe A. Os outros escolhem A (juntos) ou B (contra), até 3 de cada lado. Vaga vazia vira piloto-robô.' : s.modo === 'moba3' ? 'Três bases, cada uma por si. Escolha A, B ou C (até 2 em cada). A última base de pé vence. Vaga vazia vira piloto-robô.' : s.modo === 'moba4' ? 'Todos na equipe A, contra três equipes do computador. Só o dono negocia alianças (tecla J).' : (m => m ? m.brief + ' ' + m.papeis : 'Todos contra os Ossari. Quanto mais jogadores, maiores as ondas.')(COOP.find(q => q.id === s.missao));
 }
 { const op = (s, v, t) => { const o = el('option', '', t); o.value = v; $(s).appendChild(o); };
   for (const k of Rede.VEIC_REDE) op('meuVeic', k, VEH[k].name); for (const id of NET_COOP) op('cfgMis', id, (id[0] === 'c' ? 'Em equipe ' : 'Campanha solo ') + id.slice(1) + ': ' + misNome(id)); for (const o of $('cfgMis').options) o.dataset.t = o.textContent; for (const k in MODO_NOME) op('cfgModo', k, MODO_NOME[k]);
@@ -11445,4 +11807,4 @@ frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateWear(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); if (INF.units.length && G.state === 'play') updateInfantry(dt); } }
 upgradeTextures();
 if (/[?&]bot=1/.test(location.search)) G.bot = true;
-window.__CH = { updateLane, mmapFrame, heroisDe, PIL, PIL_CFG, FAB, fabKey, fabVeic, MMAP, MOBA_TEST, MOBA_TRI, MOBA_FIM, mobaPct, pilSetup, lwSpawn, startMission, MOB, mobMem, mobThink, mobPick, mobScore, mobHit, mobHeavy, NC, COOP, coopMark, NET, Rede, netBegin, netRespawn, netVehRow, damagePlayer, damageEnemy, spawnProjectile, projectiles, ENEMY, NET_MAPAS, buildWorld, TECHS, techBuy, techToggle, armorPlates, TEAM, DIP, hostile, teamIntegrity, MOBA_ALI, XBASES, dipAct, dipToggle, dipSync, updateDiplomacy, get OBJ() { return objectives; }, LW, LANE, groundLaunch, aimBuilding, SLIDE, crashHit, propMove, envQuery, barrierBlock, lightShown, darkenPiece, COLOR_HALOS, COLOR_LIGHTS, LIGHTS, wreckVehicle, SHIP_FL, get MX() { return MX; }, JAM, mxStep, switchByKey, cargoDeliver, mxHurtTruck, spawnWave, tierSpread, mxJamHide, endMission, mxTaskTarget, mxDefsDown, mxMamDeliver, tierCalc, tierFinish, tierPar, get prog() { return prog; }, LANE, LANE_GL, LIGHTS, LW, LW_UNIT, LW_TOWER, lanePlan, MOBA_TEST, BASE_B, baseBIntegrity, BASE_LOD, spawnProjectile, SHOT_STARS, SMALL_STARS, SOM, CARGO, CARRY, BEAM, addCargo, cargoZone, TR, buildings, PADS, heightAt, get mouse() { return mouse; }, keys, STYLE, styleText, EXT, MODEL_SLOTS, applyExternalModel, impact, impactDir, VEH_LIGHTS, FIRE, beamMotes, TRIAL, objectives: () => objectives, RESC, civStep, rescueStep, LMARKS, RAMPS, groundAt, landJump, TREE_LOD, updateTreeLOD, M, rotorDamage, rotorLost, aircraftContact, INF, JOBS, startJob, updateRepairs, updateInfantry, spawnInfantry, PART_JOB, drawRadar, sheets, WEAR, wearStamp, lightning, FIRE, JOBS, buyTech, fire, projectiles2: () => projectiles, ECMD, EMEM, DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; }, hurtVehicle, switchTo, bladeState };
+window.__CH = { MOBA_DUO, MOBA_FORT, cargoGuide, MENU_BOLTS, updateLane, mmapFrame, heroisDe, PIL, PIL_CFG, FAB, fabKey, fabVeic, MMAP, MOBA_TEST, MOBA_TRI, MOBA_FIM, mobaPct, pilSetup, lwSpawn, startMission, MOB, mobMem, mobThink, mobPick, mobScore, mobHit, mobHeavy, NC, COOP, coopMark, NET, Rede, netBegin, netRespawn, netVehRow, damagePlayer, damageEnemy, spawnProjectile, projectiles, ENEMY, NET_MAPAS, buildWorld, TECHS, techBuy, techToggle, armorPlates, TEAM, DIP, hostile, teamIntegrity, MOBA_ALI, XBASES, dipAct, dipToggle, dipSync, updateDiplomacy, get OBJ() { return objectives; }, LW, LANE, groundLaunch, aimBuilding, SLIDE, crashHit, propMove, envQuery, barrierBlock, lightShown, darkenPiece, COLOR_HALOS, COLOR_LIGHTS, LIGHTS, wreckVehicle, SHIP_FL, get MX() { return MX; }, JAM, mxStep, switchByKey, cargoDeliver, mxHurtTruck, spawnWave, tierSpread, mxJamHide, endMission, mxTaskTarget, mxDefsDown, mxMamDeliver, tierCalc, tierFinish, tierPar, get prog() { return prog; }, LANE, LANE_GL, LIGHTS, LW, LW_UNIT, LW_TOWER, lanePlan, MOBA_TEST, BASE_B, baseBIntegrity, BASE_LOD, spawnProjectile, SHOT_STARS, SMALL_STARS, SOM, CARGO, CARRY, BEAM, addCargo, cargoZone, TR, buildings, PADS, heightAt, get mouse() { return mouse; }, keys, STYLE, styleText, EXT, MODEL_SLOTS, applyExternalModel, impact, impactDir, VEH_LIGHTS, FIRE, beamMotes, TRIAL, objectives: () => objectives, RESC, civStep, rescueStep, LMARKS, RAMPS, groundAt, landJump, TREE_LOD, updateTreeLOD, M, rotorDamage, rotorLost, aircraftContact, INF, JOBS, startJob, updateRepairs, updateInfantry, spawnInfantry, PART_JOB, drawRadar, sheets, WEAR, wearStamp, lightning, FIRE, JOBS, buyTech, fire, projectiles2: () => projectiles, ECMD, EMEM, DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; }, hurtVehicle, switchTo, bladeState };

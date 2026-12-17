@@ -66,12 +66,14 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 #resTier .why b{color:#fff}
 #hud{position:fixed;inset:0;z-index:10;pointer-events:none;text-shadow:0 0 6px rgba(0,0,0,.9)}
 .panel{position:absolute;background:var(--glass);border:1px solid var(--line);padding:10px 14px}
-#obj{left:16px;top:16px;max-width:380px}
+#obj{left:16px;top:42px;max-width:380px}
+#topRes{position:absolute;left:0;right:0;top:0;height:30px;display:flex;justify-content:center;align-items:center;gap:22px;background:linear-gradient(#4a3520,#2a1d10);border-bottom:2px solid #c9a24a;box-shadow:0 2px 8px #0008;font:700 14px system-ui;color:#f3e2b8;text-shadow:0 1px 2px #000;z-index:3;pointer-events:none}
+#topRes span{display:flex;align-items:center;gap:6px;padding:0 10px;border-left:1px solid #c9a24a55}#topRes span:first-child{border-left:0}#topRes b{color:#fff;min-width:34px;text-align:right}#topRes i{font-style:normal;font-size:16px}#topRes small{opacity:.7;font-weight:600}#topRes .low b{color:#ff7a6a}
 .ph{font-size:12px;opacity:.7;margin:0 0 4px}
 #objList{list-style:none;margin:0;padding:0;font-size:15px}
 #objList li.done{color:var(--hud2);text-decoration:line-through;opacity:.8}
 #objList li.bad{color:var(--warn)}
-#radar{position:absolute;right:16px;top:16px;width:180px;height:180px;border-radius:50%;border:1px solid var(--line);background:rgba(2,14,10,.6)}
+#radar{position:absolute;right:16px;top:42px;width:180px;height:180px;border-radius:50%;border:1px solid var(--line);background:rgba(2,14,10,.6)}
 #cross{position:absolute;left:50%;top:50%;width:46px;height:46px;transform:translate(-50%,-50%)}
 #cross i{position:absolute;background:var(--hud);box-shadow:0 0 4px #000}
 #cross i:nth-child(1){left:22px;top:0;width:2px;height:14px}#cross i:nth-child(2){left:22px;bottom:0;width:2px;height:14px}
@@ -96,7 +98,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 #status label{font-size:12px;opacity:.75}
 #weap{right:16px;bottom:16px;width:290px;font-size:15px}
 #weap div{display:flex;justify-content:space-between;gap:10px}
-#radio{position:absolute;left:50%;top:16px;transform:translateX(-50%);width:min(560px,56vw);text-align:center;font-size:16px}
+#radio{position:absolute;left:50%;top:42px;transform:translateX(-50%);width:min(560px,56vw);text-align:center;font-size:16px}
 #radio div{background:var(--glass);margin-bottom:4px;padding:4px 10px;transition:opacity 1s}
 #hint{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);max-width:min(640px,80vw);text-align:center;background:rgba(40,30,0,.72);border:1px solid rgba(255,210,122,.5);color:var(--gold);padding:8px 14px;display:none}
 #banner{position:absolute;left:0;right:0;top:36%;text-align:center;font-size:clamp(32px,5vw,56px);font-weight:700;color:#fff;text-shadow:0 0 20px rgba(120,255,180,.7);display:none}
@@ -154,8 +156,10 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" data-go="sCampaign">Campanha<small>Regiões em sequência, uma missão por vez</small></button>
   <button class="btn" data-go="sArcade">Arcade<small>Ondas infinitas, escolha o veículo</small></button>
   <button class="btn" data-moba="1" id="btnMoba">MOBA · 3 contra 3<small>3 pistas, ondas de robôs, você e 2 aliados contra 3 pilotos-robô</small></button>
+  <button class="btn" data-moba="2" id="btnMoba2">MOBA · 2 contra 2<small>2 pistas e uma travessa com torre neutra no meio</small></button>
+  <button class="btn" data-moba="5" id="btnMoba5">MOBA · Fortaleza 3 contra 2<small>3 atacam, 2 defendem com torres a mais: 12 minutos</small></button>
   <button class="btn" data-moba="3" id="btnMoba3">MOBA · 3 bases<small>Uma pista por base, batalha no meio e caminhos para as outras duas</small></button>
-  <button class="btn" data-moba="4" id="btnMoba4">MOBA · Alianças<small>4 equipes que se aliam e se traem (estilo Outlive)</small></button>
+  <button class="btn" data-moba="4" id="btnMoba4">MOBA · Alianças<small>4 equipes que se aliam e se traem</small></button>
   <button class="btn" id="btnSalas">Multijogador<small>Salas para 2 ou 4 jogadores: campanha em conjunto ou MOBA</small></button>
   <button class="btn" data-act="gfx">Editor de gráficos e iluminação<small>Sombras, cor da luz base, céu, neblina, brilho</small></button>
   <button class="btn" data-go="sHelp">Controles</button>
@@ -286,6 +290,6 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" id="btnHelpBack">Voltar</button>
 </div></section>
 
-<script type="module" src="./main.js?v=20261217a"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
+<script type="module" src="./main.js?v=20261217k"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
 </body>
 </html>
