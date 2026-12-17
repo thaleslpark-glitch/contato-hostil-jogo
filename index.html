@@ -153,7 +153,8 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <p class="tag">A frota Ossari chegou à Terra. Assuma a torreta, o tanque e o helicóptero e segure a linha.</p>
   <button class="btn" data-go="sCampaign">Campanha<small>Regiões em sequência, uma missão por vez</small></button>
   <button class="btn" data-go="sArcade">Arcade<small>Ondas infinitas, escolha o veículo</small></button>
-  <button class="btn" data-moba="1" id="btnMoba">MOBA<small>Fase de testes: 3 pistas com ondas até a base inimiga</small></button>
+  <button class="btn" data-moba="1" id="btnMoba">MOBA · 3 contra 3<small>3 pistas, ondas de robôs, você e 2 aliados contra 3 pilotos-robô</small></button>
+  <button class="btn" data-moba="3" id="btnMoba3">MOBA · 3 bases<small>Uma pista por base, batalha no meio e caminhos para as outras duas</small></button>
   <button class="btn" data-moba="4" id="btnMoba4">MOBA · Alianças<small>4 equipes que se aliam e se traem (estilo Outlive)</small></button>
   <button class="btn" id="btnSalas">Multijogador<small>Salas para 2 ou 4 jogadores: campanha em conjunto ou MOBA</small></button>
   <button class="btn" data-act="gfx">Editor de gráficos e iluminação<small>Sombras, cor da luz base, céu, neblina, brilho</small></button>
@@ -188,9 +189,9 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <h2 id="salaTit">Sala</h2>
   <p><span id="salaModoTxt"></span></p>
   <p id="salaAviso">Seu amigo abre o jogo, clica em Multijogador e depois na sua sala.</p>
-  <div id="salaCfg"><label class="campo">Modo <select id="cfgModo"></select></label><label class="campo">Missão <select id="cfgMis"></select></label><label class="campo">Mapa <select id="cfgMapa"></select></label><label class="campo">Clima e luz <select id="cfgClima"></select></label><label class="campo">Jogadores <select id="cfgMax"><option value="2">2</option><option value="4">4</option></select></label><fieldset id="cfgVeics"><legend>Veículos liberados</legend></fieldset></div>
+  <div id="salaCfg"><label class="campo">Modo <select id="cfgModo"></select></label><label class="campo">Missão <select id="cfgMis"></select></label><label class="campo">Mapa <select id="cfgMapa"></select></label><label class="campo">Clima e luz <select id="cfgClima"></select></label><label class="campo">Jogadores <select id="cfgMax"><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option></select></label><fieldset id="cfgVeics"><legend>Veículos liberados</legend></fieldset></div>
   <h3>Jogadores</h3><div id="salaJog"></div>
-  <div class="row"><label class="campo">Meu veículo <select id="meuVeic"></select></label><label class="campo">Minha equipe <select id="meuEq"><option value="A">Equipe A</option><option value="B">Equipe B</option></select></label></div>
+  <div class="row"><label class="campo">Meu veículo <select id="meuVeic"></select></label><label class="campo">Minha equipe <select id="meuEq"><option value="A">Equipe A</option><option value="B">Equipe B</option><option value="C">Equipe C</option></select></label></div>
   <p id="salaDica"></p>
   <div id="chat" aria-live="polite"></div><input id="chatTxt" maxlength="160" autocomplete="off" aria-label="Mensagem" placeholder="Escreva e aperte Enter">
   <button class="btn go" id="btnSalaGo">Começar a partida</button>
@@ -285,6 +286,6 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" id="btnHelpBack">Voltar</button>
 </div></section>
 
-<script type="module" src="./main.js?v=20261215f"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
+<script type="module" src="./main.js?v=20261217a"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
 </body>
 </html>
