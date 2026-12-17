@@ -10334,6 +10334,17 @@ function approachAlerts(dt) {
   else if (n < (G.warnStep || 0) - 5) G.warnStep = step; // só rearma depois de cair bem abaixo (sem repetir o mesmo alerta)
 }
 const _rr0 = V3(), _rr1 = V3();
+// 17/12: ícone do recurso no radar — raio (energia), barra de ferro (minério), lata de combustível, projétil (munição)
+function resIcon(c, res, x, y, s) {
+  c.save(); c.translate(x, y); c.lineWidth = Math.max(1, s * .18); c.strokeStyle = 'rgba(0,0,0,.85)';
+  c.fillStyle = 'rgba(0,0,0,.55)'; c.beginPath(); c.arc(0, 0, s * 1.25, 0, TAU); c.fill(); // fundo escuro para destacar
+  c.beginPath();
+  if (res === 'energia') { c.fillStyle = '#ffe14a'; c.moveTo(s * .25, -s); c.lineTo(-s * .55, s * .12); c.lineTo(-s * .05, s * .12); c.lineTo(-s * .3, s); c.lineTo(s * .6, -s * .2); c.lineTo(s * .08, -s * .2); c.closePath(); }
+  else if (res === 'minerio') { c.fillStyle = '#b9c2cc'; c.moveTo(-s, s * .45); c.lineTo(s, s * .45); c.lineTo(s * .65, -s * .4); c.lineTo(-s * .65, -s * .4); c.closePath(); } // lingote de ferro
+  else if (res === 'combustivel') { c.fillStyle = '#ff4a35'; c.rect(-s * .7, -s * .55, s * 1.4, s * 1.5); c.moveTo(-s * .35, -s * .55); c.lineTo(-s * .35, -s); c.lineTo(s * .25, -s); c.lineTo(s * .25, -s * .55); } // lata com alça
+  else { c.fillStyle = '#e8c15a'; c.moveTo(-s * .35, s); c.lineTo(s * .35, s); c.lineTo(s * .35, -s * .2); c.quadraticCurveTo(s * .35, -s, 0, -s * 1.1); c.quadraticCurveTo(-s * .35, -s, -s * .35, -s * .2); c.closePath(); } // projétil
+  c.fill(); c.stroke(); c.restore();
+}
 function drawRadar() {
   // Radar fiel: escala em raiz quadrada (perto = mais detalhe), anéis com a distância real, anel amarelo = alcance
   // de tiro do veículo atual. Inimigo dentro do alcance = cheio; fora = vazado; além do radar = seta na borda.
@@ -10390,7 +10401,7 @@ function drawRadar() {
     { const cg = cargoGuide(); if (cg) { let [gx, gy] = toR(cg); const gl = Math.hypot(gx, gy), lim = R - 7 * K; if (gl > lim) { gx *= lim / gl; gy *= lim / gl; } // objetivo em AZUL (preso na borda se longe)
       const pu = 1 + .25 * Math.sin(G.time * 5); c.strokeStyle = '#4aa3ff'; c.fillStyle = 'rgba(74,163,255,.35)'; c.lineWidth = 2.4 * K; c.beginPath(); c.arc(gx, gy, 6.5 * K * pu, 0, TAU); c.fill(); c.stroke(); } }
     for (const q of CARGO.zones) { const [zx, zy] = toR(q); c.strokeStyle = '#4dff8a'; c.lineWidth = 2 * K; c.beginPath(); c.arc(zx, zy, 6 * K, 0, TAU); c.stroke(); }
-    for (const o of CARGO.items) { if (!o.alive) continue; const [x, y] = toR(o), q = (o.carriedBy ? 1.8 : 2.8) * K; c.fillStyle = o.cargo === 'capsula' ? '#5dff9a' : o.cargo === 'caixapreta' ? ((G.time * 2) % 1 < .6 ? '#ff5a3a' : '#7a2a1a') : o.res ? RES_INFO[o.res].cor : '#e8d27a'; c.fillRect(x - q, y - q, 2 * q, 2 * q); } }
+    for (const o of CARGO.items) { if (!o.alive) continue; const [x, y] = toR(o), q = (o.carriedBy ? 1.8 : 2.8) * K; if (o.res) { resIcon(c, o.res, x, y, (o.carriedBy ? 5.5 : 7.5) * K); continue; } c.fillStyle = o.cargo === 'capsula' ? '#5dff9a' : o.cargo === 'caixapreta' ? ((G.time * 2) % 1 < .6 ? '#ff5a3a' : '#7a2a1a') : '#e8d27a'; c.fillRect(x - q, y - q, 2 * q, 2 * q); } }
   if (TRIAL.on) for (const t of TRIAL.targets) { if (t.done) continue; const [x, y] = toR(t); c.strokeStyle = '#ff5a3a'; c.lineWidth = 2 * K; c.beginPath(); c.arc(x, y, 4 * K, 0, TAU); c.stroke(); c.beginPath(); c.arc(x, y, 1.5 * K, 0, TAU); c.stroke(); }
   // rampas de salto (17/12): seta cinza-clara para onde se pula, só quando a missão pede um caminho (e no MOBA); em defesa, nada
   if (LANE.on || objectives.some(o => RAMP_GUIA.has(o.type))) for (const r of RAMPS) if (r.alive) { const [x0, y0] = toR(_rr0.set(r.sx, 0, r.sz)), [x1, y1] = toR(_rr1.set(r.sx + r.fx * r.L, 0, r.sz + r.fz * r.L));
