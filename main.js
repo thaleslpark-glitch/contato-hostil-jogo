@@ -3450,7 +3450,7 @@ function teamIntegrity(t) { // MOBA de alianças: o que resta da base de cada eq
 const VEH = {
   turret: { name: 'Torreta AA Tupã', mass: Infinity, hp: 650, radius: 4.2, cam: { dist: 13, height: 6.5, pivot: 4 },
     weapons: [{ name: 'Canhão 35mm', rate: 9, speed: 560, dmg: 14, spread: .5, kind: 'bullet' },
-              { name: 'Mísseis SAM', rate: 1.4, speed: 170, dmg: 160, splash: 9, ammo: 8, reload: 3.2, kind: 'missile' }] },
+              { name: 'Mísseis SAM', rate: 3, speed: 185, dmg: 160, splash: 9, ammo: 24, reload: 2.2, kind: 'missile' } /* 17/12: torre é quem mais leva mísseis (24) e dispara tão rápido quanto o helicóptero */] },
   tank: { name: 'Tanque Jaguar', mass: 55000, armor: .5, hp: 560, radius: 4.6, cam: { dist: 15, height: 5, pivot: 3 },
     weapons: [{ name: 'Míssil reto (canhão)', rate: 1.1, speed: 320, dmg: 210, splash: 12, kind: 'missile', reto: true }, // 17/12: sem metralhadora; reto, mais forte, só com a mira automática
               { name: 'Míssil perseguidor (lança-mísseis do teto)', rate: .9, speed: 210, dmg: 150, splash: 11, ammo: 4, reload: 2.6, kind: 'missile', fromBarrel: true }] },
@@ -3537,9 +3537,9 @@ function mkTurret() {
     pitch.add(box(.9, .45, .7, M.dark, s * 2.95, .2, .1)); // munhão (braço lateral)
     pg.add(rbox(1.5, 1.5, 2.4, .15, M.camo, s * 3.45, .35, .2));
     pg.add(box(1.56, .1, 2.0, M.dark, s * 3.45, 1.12, .2));
-    for (let k = 0; k < 4; k++) { const x = s * 3.45 + (k % 2 - .5) * .7, y = .35 + ((k >> 1) - .5) * .7;
-      const tb = cyl(.27, .27, .15, 12, M.dark, x, y, 1.43); tb.rotation.x = Math.PI / 2; pg.add(tb);
-      const gl = cyl(.18, .18, .04, 12, M.glowO, x, y, 1.5); gl.rotation.x = Math.PI / 2; pg.add(gl); }
+    for (let k = 0; k < 12; k++) { const x = s * 3.45 + (k % 3 - 1) * .44, y = .35 + (Math.floor(k / 3) - 1.5) * .34; // 17/12: 12 tubos por casulo (3 × 4)
+      const tb = cyl(.16, .16, .15, 10, M.dark, x, y, 1.43); tb.rotation.x = Math.PI / 2; pg.add(tb);
+      const gl = cyl(.11, .11, .04, 10, M.glowO, x, y, 1.5); gl.rotation.x = Math.PI / 2; pg.add(gl); }
     const m = new THREE.Object3D(); m.position.set(s * 3.45, .35, 1.65); pitch.add(m); pods.push(m); // míssil sai do lançador (alternando lados)
   }
   // canhão de luz: holofote militar baixo, num pedestal curto no centro (o corpo gira em volta dele)
@@ -4373,9 +4373,23 @@ function fireForward(e, speed, dmg) {
   if (player && e.pos.distanceTo(player.pos) < 300) hitPitched(() => sfx('plasma', .9, from.clone())); else sfx('plasma', .9, from.clone());
 }
 // curva de dificuldade: começa calma e esquenta com a missão, o tempo e as ondas (0,3 = calmo; 1,2 = inferno)
+// 17/12: dificuldade procedural (pedido do Thales: no normal, alguém com QI razoável zera sem muita dificuldade).
+// G.dda de .5 a 1: cai quando a base ou o veículo do jogador sofrem (e a cada derrota na mesma missão) e volta devagar quando está tranquilo.
+// Mexe na pontaria, no ritmo (heat) e no dano dos tiros inimigos. Nunca deixa mais difícil que o ajuste escolhido.
+function ddaFails(id) { const s = store.get('ch_ddaf') || {}; return s[id] || 0; }
+function ddaFail(id, win) { const s = store.get('ch_ddaf') || {}; if (win) delete s[id]; else s[id] = Math.min(4, (s[id] || 0) + 1); store.set('ch_ddaf', s); }
+function ddaReset() { const m = G.mission; G.ddaMax = m && !m.moba && !m.arcade ? 1 - .1 * ddaFails(m.id) : 1; G.dda = G.ddaMax; }
+function ddaStep(dt) {
+  const m = G.mission; if (!m || m.moba || m.arcade || NET.on || G.cena) { G.dda = 1; return; }
+  if (G.dda == null) ddaReset();
+  const bi = baseIntegrity(), ph = player && player.alive ? player.hp / player.maxHp : 0;
+  const stress = Math.max(0, .65 - bi) * 1.6 + Math.max(0, .5 - ph) * 1.4 + (player && !player.alive ? .5 : 0);
+  const alvo = clamp(G.ddaMax - stress, .5, G.ddaMax);
+  G.dda += (alvo - G.dda) * Math.min(1, dt * (alvo < G.dda ? .5 : .04)); // alivia rápido (2 s), endurece devagar (25 s)
+}
 function heat() {
   const m = G.mission; if (!m) return .5;
-  const k = DIFF.enemy;
+  const k = DIFF.enemy * (G.dda ?? 1);
   if (m.arcade) return clamp((.3 + (G.wave - 1) * .08 + G.time / 600) * k, .15, 1.25 * k);
   const idx = Math.max(0, MISSIONS.findIndex(x => x.id === m.id));
   return clamp(((m.heat ?? .3 + idx * .1) + G.time / 420) * k, .15, 1.15 * k);
@@ -4392,7 +4406,7 @@ function enemyFire(e, target, speed, dmg, kind = 'plasma') {
   const dir = _d.sub(from).normalize();
   const sp = target.isBuilding ? .012 : (.016 + .02 * (1.2 - h)) * (1 + dist / 260) * (1 + mv * .8);
   dir.x += rand(-sp, sp); dir.y += rand(-sp, sp); dir.z += rand(-sp, sp); dir.normalize();
-  spawnProjectile({ pos: from.clone().addScaledVector(dir, e.radius), vel: dir.multiplyScalar(speed), owner: 'e', kind, dmg, life: 4 });
+  spawnProjectile({ pos: from.clone().addScaledVector(dir, e.radius), vel: dir.multiplyScalar(speed), owner: 'e', kind, dmg: dmg * (G.dda ?? 1), life: 4 });
   if (target === player) hitPitched(() => sfx('plasma', .9, from.clone())); else sfx('plasma', .9, from.clone()); // tiros em você sobem de tom na sequência
 }
 function netDying(e, dt) { // queda em chamas da nave abatida
@@ -6651,7 +6665,7 @@ function styleDownload() {
   a.download = 'contato-hostil-estilo.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 // DIFICULDADE = quanto os auxiliares (IA) matam sozinhos + habilidade dos inimigos (as duas configuráveis)
-const DIFF = Object.assign({ ally: .5, enemy: 1 }, store.get('ch_diff') || {});
+const DIFF = Object.assign({ ally: .5, enemy: .85 }, store.get('ch_diff') || {}); // 17/12: padrão = Soldado (normal); antes 1 = Veterano
 function saveDiff() { store.set('ch_diff', { ally: DIFF.ally, enemy: DIFF.enemy }); }
 function diffName() { // nota: menos ajuda dos aliados e inimigos melhores = mais difícil
   const x = (1 - DIFF.ally) * .5 + (DIFF.enemy - .5) / 1.1 * .5;
@@ -9574,10 +9588,10 @@ function updateCamera(dt) {
 // (dirs), inimigos mais certeiros e rápidos (heat) e combinações ar + terra.
 const MISSIONS = [
   { id: 't1', title: 'Calibração', vehicles: ['turret'], preset: 'Noite Ossari (retrô)', heat: .3, dirs: 1,
-    brief: 'Recruta, bem-vindo à Base Avançada Pico-7. Dez drones explosivos vêm de várias direções, rápidos como caças (cerca de 290 km/h), e mergulham direto na torre. Assuma a Torreta AA Tupã e derrube todos antes que acertem.',
+    brief: 'Recruta, bem-vindo à Base Avançada Pico-7. Dez drones explosivos vêm de várias direções, rápidos como caças (cerca de 290 km/h), e mergulham direto na torre. Assuma a Torreta AA Tupã e derrube todos antes que acertem. Antes, veja os operários do Arsenal completarem os mísseis da torre.',
     objectives: [{ type: 'kill', what: 'drone', n: 10, label: 'Destrua os 10 drones explosivos' }],
-    waves: [{ at: 1, spawn: { drone: { n: 10, stream: { dist: 1000, kmh: 290, gap: .8, alt: 55, leque: 70 } } }, msg: 'Drones explosivos a 1 km, rápidos como caças e espalhados: vão mergulhar na torre!' }],
-    hints: [{ t: 1, txt: 'Mova o mouse para girar a torreta (ela segue a mira). Clique esquerdo dispara o canhão. Rajadas longas superaquecem: solte de vez em quando.' }, { t: 9, txt: 'Mísseis SAM: SEGURE o clique direito com o alvo na mira (ou a tecla E) com o alvo na mira até o anel fechar e aparecer TRAVADO; solte para disparar.' }, { t: 6, txt: 'Atenção: estes drones são explosivos. Quando piscam rápido, mergulham na torreta. Derrube antes!' }, { t: 18, txt: 'Mísseis recarregam sozinhos. Aperte G a qualquer momento para abrir o editor de gráficos e iluminação.' }] },
+    waves: [{ at: 15, spawn: { drone: { n: 10, stream: { dist: 1000, kmh: 290, gap: .8, alt: 55, leque: 70 } } }, msg: 'Drones explosivos a 1 km, rápidos como caças e espalhados: vão mergulhar na torre!' }],
+    hints: [{ t: 1, txt: 'Mova o mouse para girar a torreta (ela segue a mira). Clique esquerdo dispara o canhão. Rajadas longas superaquecem: solte de vez em quando.' }, { t: 17, txt: 'Mísseis SAM (24): SEGURE o clique direito (ou a tecla E) com o alvo na mira até o anel fechar e aparecer TRAVADO; solte para disparar.' }, { t: 6, txt: 'Atenção: estes drones são explosivos. Quando piscam rápido, mergulham na torreta. Derrube antes!' }, { t: 18, txt: 'Mísseis recarregam sozinhos. Aperte G a qualquer momento para abrir o editor de gráficos e iluminação.' }] },
   { id: 't2', title: 'Primeiro Contato', vehicles: ['turret'], preset: 'Savana em faixas', heat: .4, dirs: 1,
     brief: 'Não eram meteoros. Naves desconhecidas atravessaram a órbita e mergulham em direção à serra. O comando confirma: são hostis. Segure a base com a torreta até a força aérea se reorganizar.',
     objectives: [{ type: 'waves', label: 'Repila as três ondas de ataque' }, { type: 'protect', min: .4, label: 'Mantenha a base acima de 40%' }],
@@ -9702,7 +9716,7 @@ const MISSIONS = [
       { at: 'lift', delay: 6, spawn: { crawler: 3, buggy: 3, fighter: 3, saucer: 1 }, msg: 'Eles viram o Mamute subir: todos atrás do disco!' }],
     hints: [{ t: 2, txt: 'Os aliados (quadrados azuis no radar) saem quando você deixa a base. A estrada azul leva à base Ossari (M). A torreta capturada atira mísseis em quem voa: derrube-a primeiro.' },
       { t: 30, txt: 'Com o Mamute no feixe o disco fica lento: volte baixo, pela estrada, com o comboio em volta. Desça no anel verde até ele encostar no chão e só então solte.' }] },
-  { id: 't17', title: 'Segunda Matriz', vehicles: ['heavy', 'tank', 'heli', 'saucer', 'turret'], support: 'turret', remote: true, par: 300, preset: 'Crepúsculo vermelho', heat: .95, bossHp: 1.7, dirs: 3, airDirs: 3,
+  { id: 't17', title: 'Segunda Matriz', bossTake: 2.5, /* 17/12: mísseis rendem 2,5× na matriz — no máximo 1 recarga */ vehicles: ['heavy', 'tank', 'heli', 'saucer', 'turret'], support: 'turret', remote: true, par: 300, preset: 'Crepúsculo vermelho', heat: .95, bossHp: 1.7, dirs: 3, airDirs: 3,
     brief: 'O Mamute voltou para a linha: lento, com o dobro da blindagem do Jaguar e o canhão de impacto, que detona em cima do alvo como um cogumelo (não dispare perto da base). Uma segunda nave-matriz está desembarcando blindados no vale: derrube a escolta para desligar o escudo e acabe com ela. Mamute = 1, Tanque = 2, Helicóptero = 3, Disco = 4, Torreta = 5.',
     objectives: [{ type: 'kill', what: 'dropship', n: 1, label: 'Destrua a segunda nave-matriz' }, { type: 'protect', min: .35, label: 'Mantenha a base acima de 35%' }],
     waves: [{ at: 3, spawn: { dropship: 1, fighter: 5 }, sky: 'Invasão violeta', skySec: 14, msg: 'Segunda matriz no radar!' },
@@ -9744,7 +9758,7 @@ const MISSIONS = [
       { at: 'clear', delay: 5, spawn: { fighter: 12, bomber: 3, saucer: 1, drone: { n: 8, far: true } }, msg: 'Disco Ossari na esquadrilha: cuidado com os raios!' },
       { at: 'clear', delay: 5, spawn: { fighter: 14, bomber: 4, buggy: 5 }, armored: true, msg: 'Esquadrilha blindada!' }],
     hints: [{ t: 2, txt: 'Caça: W acelera, Shift turbo; o nariz segue a mira. Ele não para no ar como o helicóptero.' }] },
-  { id: 't22', title: 'Ofensiva Final', vehicles: ['turret', 'tank', 'heavy', 'heli', 'hover', 'bigfoot', 'corisco', 'jet', 'saucer', 'drone'], support: 'turret', remote: true, waveMul: 1, preset: 'Invasão violeta', heat: .95, bossHp: 1.3, dirs: 3, airDirs: 3, par: 330,
+  { id: 't22', title: 'Ofensiva Final', bossTake: 2.5, /* 17/12: mísseis rendem 2,5× na matriz — no máximo 1 recarga */ vehicles: ['turret', 'tank', 'heavy', 'heli', 'hover', 'bigfoot', 'corisco', 'jet', 'saucer', 'drone'], support: 'turret', remote: true, waveMul: 1, preset: 'Invasão violeta', heat: .95, bossHp: 1.3, dirs: 3, airDirs: 3, par: 330,
     brief: 'Tudo o que a Pico-7 tem contra tudo o que os Ossari têm: duas naves-matriz, Colossos, discos e enxames. São 10 veículos, teclas 1 a 9 e 0: Torreta 1, Tanque 2, Mamute 3, Helicóptero 4, Aerodeslizador 5, Bigfoot 6, Buggy 7, Caça 8, Disco 9 e Drone 0. Derrube as escoltas aéreas para desligar os escudos das matrizes.',
     objectives: [{ type: 'kill', what: 'dropship', n: 2, label: 'Destrua as duas naves-matriz' }, { type: 'protect', min: .25, label: 'Mantenha a base acima de 25%' }],
     waves: [{ at: 3, spawn: { dropship: 2, fighter: 10 }, msg: 'Duas matrizes entrando na atmosfera!' },
@@ -9823,6 +9837,8 @@ const MOBA_ALI = { id: 'moba4', cat: 'moba', title: 'MOBA · Alianças (4 equipe
 
 let objectives = [], waveIdx = 0, waveDelay = 0, hintIdx = 0, ringMesh = null;
 function startMission(m, arcadeVeh) {
+  G.tutRec = G.tutWait = G.tutSkip = null; { const b = $('tutRec'); if (b) b.style.display = 'none'; }
+  G.dda = null; // dificuldade procedural recomeça (ddaStep lê as derrotas desta missão)
   commanderReset(m);
   audioInit(); DYN.acc = DYN.n = DYN.t = 0;
   setTimeout(() => { if (G.noPreload) try { compileAll(); } catch (e) { } }, 0); // com a tela de carregamento, quem compila é o preloadMission
@@ -9885,7 +9901,7 @@ function warmObj(mat) { return mat.isSpriteMaterial ? new THREE.Sprite(mat) : ma
 // Números da pesquisa (~/Claude/pesquisas/cargas-armas-reais.md):
 //   Helicóptero (como o Apache): 4 lançadores de 4 trilhos = 16 mísseis tipo Hellfire (1,63 m, 18 cm, ~45 kg)
 //   Caça (como o F-16): 6 mísseis ar-ar tipo AIM-9 (2,85 m, 13 cm, ~85 kg): 2 nas pontas das asas e 4 em pilones
-//   Torreta AA (como o Avenger): 2 casulos de 4 = 8 mísseis tipo Stinger (1,52 m)
+//   Torreta AA: 2 casulos de 12 = 24 mísseis tipo Stinger (1,52 m) — 17/12: a torre é a unidade com mais mísseis (pedido do Thales)
 //   Lança-mísseis do tanque: 4 tubos (míssil anticarro em tubo, ~1,2 m, ~23 kg)
 // Na realidade o míssil vai até o veículo num carrinho de munição e uma equipe de 2–3 armeiros põe um por um.
 // Da missão 10 em diante (e no Arcade) os mísseis do veículo que o jogador pilota NÃO se regeneram:
@@ -9911,8 +9927,8 @@ const RACKS = {
     const b = v.m.body;
     for (const s of [-1, 1]) { b.add(box(.1, .06, 2.2, MIS_MAT.rail, s * 6.0, -.1, -3.2)); add(b, s * 6.0, -.2, -3.0); // ponta da asa
       for (const [x, z] of [[4.3, -2.5], [2.6, -1.6]]) { b.add(box(.1, .3, 1.1, MIS_MAT.rail, s * x, -.38, z), box(.12, .06, 1.9, MIS_MAT.rail, s * x, -.54, z)); add(b, s * x, -.64, z + .2); } } } },
-  turret: { wi: 1, len: 1.52, dia: .34, kg: 16, nome: 'Stinger', deck: 0, build(v, add) {
-    v.m.podParts.forEach((pg, pi) => { const s = pi ? 1 : -1; for (let k = 0; k < 4; k++) add(pg, s * 3.45 + (k % 2 - .5) * .7, .35 + ((k >> 1) - .5) * .7, 1.52 - 1.52 * .5 + .12); }); } },
+  turret: { wi: 1, len: 1.52, dia: .24, kg: 16, nome: 'Stinger', deck: 0, build(v, add) {
+    v.m.podParts.forEach((pg, pi) => { const s = pi ? 1 : -1; for (let k = 0; k < 12; k++) add(pg, s * 3.45 + (k % 3 - 1) * .44, .35 + (Math.floor(k / 3) - 1.5) * .34, 1.52 - 1.52 * .5 + .12); }); } },
   tank: { wi: 1, len: 1.2, dia: .3, kg: 23, nome: 'anticarro', deck: 1.95, build(v, add) {
     for (const [x, y] of [[-.3, .32], [.3, .32], [-.3, -.12], [.3, -.12]]) add(v.m.rws, x, y, 1.62 - .6 + .14); } }
 };
@@ -9923,7 +9939,7 @@ function rackBuild(v) {
   // ordem de tiro alterna os lados (como os lançadores reais)
   const L = slots.filter((_, i) => i % 2 === 0), Rr = slots.filter((_, i) => i % 2 === 1); v.rack = { R, wi: R.wi, slots: L.flatMap((s, i) => [s, Rr[i]]).filter(Boolean) };
 }
-const realAmmo = () => { const m = G.mission; if (!m || m.moba || NET.on) return false; if (m.arcade || G.cena) return true; const k = /^t(\d+)$/.exec(m.id || ''); return !!k && +k[1] >= 10; };
+const realAmmo = () => { const m = G.mission; if (!m || m.moba || NET.on) return false; if (m.arcade || G.cena) return true; const k = /^t(\d+)$/.exec(m.id || ''); return !!k && (+k[1] >= 10 || +k[1] === 1); }; // t1: tutorial de recarga
 const rackLim = (v, i) => !!(v.rack && v.rack.wi === i && v === player && realAmmo() && ARMR.crew.length);
 function rackSync(v) { // suportes visíveis = mísseis que o veículo tem (o tiro esvazia do último para o primeiro)
   const S = v.rack.slots, n = Math.floor((v.ammo[v.rack.wi] ?? 0) + 1e-6); let f = 0; for (const s of S) if (s.full) f++;
@@ -10122,8 +10138,23 @@ function armCena() {
     setTimeout(wait, 1200); };
   operLoad().then(() => setTimeout(go, 300));
 }
+// 17/12: tutorial de recarga animado (missão 1): o jogo segue rodando; a câmera mostra os operários pondo míssil por míssil na torre
+function tutRecStep(dt) {
+  const m = G.mission, v = player; if (!m || m.id !== 't1' || G.cena || !v || !v.rack) return;
+  if (!ARMR.crew.length) { if (!G.tutWait) { G.tutWait = true; operLoad().then(() => { if (G.mission && G.mission.id === 't1' && !ARMR.crew.length) armSetup(); }); } return; }
+  if (!G.tutRec) { if (G.time < .8) return;
+    G.tutRec = { t: 0, fim: 13 }; v.ammo[v.rack.wi] = 16; rackSync(v);
+    radio('Tutorial de recarga: a torre tem 24 mísseis SAM. Faltam 8: os operários do ARSENAL trazem o carrinho e põem míssil por míssil. Fora da base não há recarga.');
+    let b = $('tutRec'); if (!b) { b = document.createElement('div'); b.id = 'tutRec'; b.style.cssText = 'position:fixed;left:50%;bottom:16%;transform:translateX(-50%);background:rgba(8,14,20,.82);color:#ffd27a;font:600 17px system-ui;padding:10px 18px;border-radius:8px;border:1px solid #ffb84a;z-index:30;text-align:center;pointer-events:none;max-width:70vw'; document.body.appendChild(b); }
+    b.innerHTML = 'RECARGA DE MÍSSEIS<br><span style="font-weight:400;color:#e8eef2;font-size:14px">Os operários do Arsenal trazem o carrinho e encaixam um míssil em cada suporte vazio. Pare na base (helicóptero no heliponto, caça na pista segurando S) e eles vêm sozinhos. · Espaço ou clique: voltar à mira</span>';
+    b.style.display = ''; G.tutSkip = () => { if (G.tutRec) G.tutRec.t = 99; };
+    if (!G.tutEv) { G.tutEv = true; addEventListener('keydown', e => { if (e.code === 'Space' && G.tutSkip) G.tutSkip(); }); addEventListener('mousedown', () => G.tutSkip && G.tutSkip()); } }
+  const T = G.tutRec; T.t += dt;
+  if (T.t > T.fim && !T.done) { T.done = true; G.tutSkip = null; const b = $('tutRec'); if (b) b.style.display = 'none'; radio('Os operários terminam a recarga sozinhos. Drones chegando: use o canhão e os mísseis!'); }
+}
+const tutCam = () => !!(G.tutRec && !G.tutRec.done && G.mission && G.mission.id === 't1');
 function armCam(dt) { // câmera da cena: de lado, um pouco acima, olhando o lançador
-  const v = player; if (!G.cena || !v || !v.rack) return false;
+  const v = player; if (!(G.cena || tutCam()) || !v || !v.rack) return false;
   const s = v.rack.slots[0]; s.m.getWorldPosition(_aw); const j = ARMR.job; let ox, oz;
   ox = Math.cos(v.yaw); oz = -Math.sin(v.yaw); if (j && j.out && j.out.x * ox + j.out.y * oz < 0) { ox = -ox; oz = -oz; } // lado do carrinho
   if (v.cls === 'turret' && j && j.out) { ox = j.out.x; oz = j.out.y; } // torreta gira: a câmera fica do lado onde os operários trabalham
@@ -10357,7 +10388,7 @@ function updateMission(dt) {
 }
 function missionStep(dt) {
   const m = G.mission;
-  G.time += dt; enemyCommander(dt); updateResources(dt); try { armStep(dt); } catch (err) { console.error('[armeiros]', err); } if (m.moba) { updateLaneWaves(dt); updateDiplomacy(dt); }
+  G.time += dt; try { ddaStep(dt); } catch (err) { G.dda = 1; } enemyCommander(dt); updateResources(dt); try { armStep(dt); tutRecStep(dt); } catch (err) { console.error('[armeiros]', err); } if (m.moba) { updateLaneWaves(dt); updateDiplomacy(dt); }
   // ondas
   if (m.arcade) {
     waveDelay += dt; // onda nova a cada 45 s mesmo com inimigos vivos (ou antes, se limpar o céu)
@@ -10439,6 +10470,7 @@ function logBalance(win) {
 }
 function endMission(win) {
   if (G.cena) return; // cena de recarga: não termina
+  try { const mm = G.mission; if (mm && !mm.moba && !mm.arcade && !NET.on) ddaFail(mm.id, win); } catch (e) { }
   try { saveCampRes(); } catch (e) { }
   if (NET.on) netEnd(win);
   const m0moba = !!(G.mission && G.mission.moba); if (!NET.on) { logBalance(win); G.lastWin = !!win; if (!m0moba) { updateSkillProfile(); commanderLearn(!win); } }
