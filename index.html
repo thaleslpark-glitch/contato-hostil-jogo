@@ -2,8 +2,13 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>Contato Hostil</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#020806">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="icon" href="./assets/icones/icone-192.png">
+<link rel="apple-touch-icon" href="./assets/icones/icone-192.png">
 <meta name="claude:search" content="Jogo de ação 3D no navegador: defenda uma base na serra contra naves e drones alienígenas pilotando uma torreta antiaérea, um tanque e um helicóptero. Mira pelo mouse, mísseis perseguidores, cenário destrutível que se desfaz em placas. Estilo arcade militar dos anos 90, com campanha e modo de ondas infinitas.">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -290,6 +295,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" id="btnHelpBack">Voltar</button>
 </div></section>
 
+<script src="./celular.js?v=20261219c"></script><!-- celular: controle de toque + app instalável -->
 <script type="module" src="./main.js?v=20261219b"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
 </body>
 </html>
