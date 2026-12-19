@@ -403,7 +403,7 @@ function skyStopsOf(P) {
   return [0, .25, .5, .75, .92, 1, 1.25, 1.6].map(x => '#' + (x <= 1 ? top.clone().lerp(hor, Math.pow(x, 1.6)) : hor.clone().lerp(gr, Math.min(1, x - 1))).getHexString());
 }
 // albedo do chão (mais baixo = chão mais escuro; quem ilumina é a luz do jogo: sol, lâmpadas, explosões)
-const GROUND_K = { value: 1.9 };
+const GROUND_K = { value: 1.9 }, NIGHT_U = { value: 0 }; // NIGHT_U: claridade própria do chão nas noites do MOBA (luz roxa × chão verde dava preto)
 // água: reflexo do céu por Fresnel (de longe/rasante ela espelha o horizonte), brilho do sol e ondulação
 const WATER_U = { uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uSun: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uTime: { value: 0 } };
 function waterMat() {
@@ -3156,9 +3156,9 @@ function updateWear(dt) {
 }
 // injeta o desgaste num material de chão (terreno e piso da base)
 function injectWear(sh, concrete) {
-  sh.uniforms.uWear = WEAR_U;
+  sh.uniforms.uWear = WEAR_U; sh.uniforms.uNight = NIGHT_U;
   sh.vertexShader = 'varying vec2 vWearUv;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vWearUv = (modelMatrix * vec4(transformed, 1.0)).xz / ' + WEAR.EXT.toFixed(1) + ' + .5;');
-  sh.fragmentShader = 'uniform sampler2D uWear; varying vec2 vWearUv;\n' + sh.fragmentShader.replace('#include <alphamap_fragment>', `#include <alphamap_fragment>
+  sh.fragmentShader = 'uniform sampler2D uWear; uniform float uNight; varying vec2 vWearUv;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * uNight;').replace('#include <alphamap_fragment>', `#include <alphamap_fragment>
     { vec2 wv = texture2D(uWear, vWearUv).rg * step(abs(vWearUv.x - .5), .5) * step(abs(vWearUv.y - .5), .5); float tr = smoothstep(.02, .7, wv.r), bu = smoothstep(.02, .8, wv.g);
       vec3 dirt = vec3(.50, .40, .29) * (${concrete ? '1.15' : '.95'} + .25 * fract(sin(dot(floor(vWearUv * 4096.0), vec2(12.9898, 78.233))) * 43758.5));
       diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, dirt, .85), tr * ${concrete ? '.55' : '.8'});
@@ -6784,6 +6784,7 @@ function updatePlayer(dt) {
     const ys = easy() ? 1.25 : 1;
     v.turYaw = followAngle(v.turYaw, v.maint ?? ptYaw, 14, AA.yawRate * ys, 0, dt); // v.maint: posição de manutenção (técnico subindo)
     v.gunPitch = clamp(v.gunPitch + clamp((clamp(v.maint !== undefined ? 0 : ptPitch, -30 * DEG, 85 * DEG) - v.gunPitch) * 14, -AA.pitchRate * ys, AA.pitchRate * ys) * dt, -30 * DEG, 85 * DEG);
+    if (v.group.rotation.y) v.group.rotation.set(0, 0, 0);
     v.m.yaw.rotation.y = v.turYaw; v.m.pitch.rotation.x = -v.gunPitch;
     v.vel.set(0, 0, 0);
     dirFrom(v.turYaw, v.gunPitch, v.gunDir);
@@ -7687,7 +7688,9 @@ function updateBolts(dt) {
   boltCore.count = boltGlow.count = n; if (n) boltCore.instanceMatrix.needsUpdate = boltGlow.instanceMatrix.needsUpdate = true;
   G.flashA = Math.max(0, (G.flashA || 0) - dt * 4.5);
   const fo = (G.flashA * .5).toFixed(3); if (flashEl.style.opacity !== fo) flashEl.style.opacity = fo;
-  hemi.intensity = S.hemiInt * (1 - (S.shadowDark || 0) * .85) * (1 + (G.flashA || 0) * 5); // mesmo 'fill' do applyGfx (sem ele a luz do céu ficava 1,6–1,9× mais forte e as sombras lavadas)
+  const noiteM = G.mission && G.mission.moba && S.hemiInt < .6 ? 1 : 0; // MOBA de noite: luz de preenchimento, senão as encostas contra a lua ficavam pretas
+  ambient.intensity = S.baseInt * (1 - (S.shadowDark || 0) * .85) + noiteM * .6; NIGHT_U.value = noiteM * (G.noiteK ?? 3);
+  hemi.intensity = (S.hemiInt * (1 - (S.shadowDark || 0) * .85) + noiteM * .5) * (1 + (G.flashA || 0) * 5); // mesmo 'fill' do applyGfx (sem ele a luz do céu ficava 1,6–1,9× mais forte e as sombras lavadas)
 }
 // fogo no chão onde o raio caiu: queima por 'dur' s e fere o que estiver no raio 'r'
 // fogo só visual (sem dano) no lugar de algo destruído: chamas baixas + fumaça, apagando aos poucos
@@ -8293,6 +8296,7 @@ function mxOrient(obj, yaw, x, z, dt, k = 8) {
 // CASCO DA IA (correção 13/12): antes o tankGuard girava o GRUPO e o casco ficava com o giro da vaga — o tanque andava de lado
 // e a torre apontava torto. Agora o grupo fica parado em 0 e só o casco gira (rumo + inclinação do chão), como no do jogador.
 function aiHull(v, dt) {
+  if (v.cls === 'turret') { v.group.rotation.set(0, 0, 0); return; } // a torre gira só pelo anel (turYaw): girar o grupo somava o giro duas vezes (print do Gabriel, 19/12)
   if (!v.m.hull) { v.group.rotation.y = v.yaw; return; }
   if (v.group.rotation.x || v.group.rotation.y || v.group.rotation.z) v.group.rotation.set(0, 0, 0);
   mxOrient(v.m.hull, v.yaw, v.pos.x, v.pos.z, dt);
@@ -11751,9 +11755,10 @@ function updateVehLightsFrame(dt) {
       let bd = 900;
       for (const e of enemies) { if (!e.alive || e.dying || !e.hostile) continue; const d = e.pos.distanceTo(_e) * (e.def && e.def.air === false ? 1.4 : 1); if (d < bd) { bd = d; tgt = e; } }
     }
-    if (tgt) _f.copy(tgt.pos); else { const a = G.time * .35 + h.v.pos.x; _f.set(_e.x + Math.sin(a) * 120, _e.y + 25 + Math.sin(a * 2.3) * 15, _e.z + Math.cos(a) * 120); }
+    const olho = player === h.v && G.cockpit && G.state === 'play'; // de dentro da torre o holofote acompanha o olhar: ilumina o que está na mira
+    if (olho) _f.copy(_e).addScaledVector(G.camDir, 200); else if (tgt) _f.copy(tgt.pos); else { const a = G.time * .35 + h.v.pos.x; _f.set(_e.x + Math.sin(a) * 120, _e.y + 25 + Math.sin(a * 2.3) * 15, _e.z + Math.cos(a) * 120); }
     if (h.v.m.slYaw) { // garfo (giro) + farol (inclinação): duas juntas, sem atravessar a estrutura
-      const yw = h.v.m.slYaw, loc = yw.parent.worldToLocal(_f.clone()), k = 1 - Math.exp(-(tgt ? 7 : 2) * dt);
+      const yw = h.v.m.slYaw, loc = yw.parent.worldToLocal(_f.clone()), k = 1 - Math.exp(-(olho ? 12 : tgt ? 7 : 2) * dt);
       const dx = loc.x - yw.position.x, dz = loc.z - yw.position.z, dy = loc.y - yw.position.y - sl.position.y;
       yw.rotation.y += angDiff(Math.atan2(dx, dz), yw.rotation.y) * k;
       const pt = clamp(Math.atan2(dy, Math.hypot(dx, dz)), -.25, 1.3);
