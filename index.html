@@ -121,6 +121,33 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 @media(max-width:700px){#radar{width:110px;height:110px}#obj{max-width:42vw;font-size:12px;padding:6px 8px}#radio{top:auto;bottom:150px;width:90vw;font-size:13px}
 #weap{width:46vw;font-size:12px;right:8px;bottom:8px}#status{width:44vw;left:8px;bottom:8px;font-size:12px}#hint{bottom:160px;font-size:13px}#guide td{font-size:12px}}
 </style>
+<script>
+// Alt+Enter: tela cheia em qualquer tela do jogo (carregando, menus, partida, pausa, chat). Fica aqui, antes do main.js,
+// e na fase de captura para funcionar com qualquer campo ou botão em foco, sem o Enter "clicar" nele.
+(() => {
+  const D = document, el = () => D.fullscreenElement || D.webkitFullscreenElement;
+  let t = 0;
+  const aviso = s => {
+    let a = D.getElementById('fsAviso');
+    if (!a) { a = D.createElement('div'); a.id = 'fsAviso'; a.style.cssText = 'position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:99999;background:rgba(4,14,18,.92);color:#cfe;border:1px solid #3a7;border-radius:10px;padding:8px 16px;font:15px Chakra Petch,system-ui,sans-serif;pointer-events:none'; (D.body || D.documentElement).appendChild(a); }
+    a.textContent = s; a.style.display = 'block'; clearTimeout(t); t = setTimeout(() => { a.style.display = 'none'; }, 4000);
+  };
+  const falhou = () => aviso('Este navegador não deixou abrir em tela cheia. Tente F11 ou abra o jogo numa aba normal.');
+  window.telaCheia = async () => {
+    try {
+      if (el()) return void await (D.exitFullscreen || D.webkitExitFullscreen).call(D);
+      const r = D.documentElement, f = r.requestFullscreen || r.webkitRequestFullscreen;
+      if (!f) return falhou();
+      await f.call(r, { navigationUI: 'hide' });
+    } catch (e) { falhou(); }
+  };
+  addEventListener('keydown', e => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || (e.code !== 'Enter' && e.code !== 'NumpadEnter' && e.key !== 'Enter')) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!e.repeat) window.telaCheia();
+  }, true);
+})();
+</script>
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js","three/addons/":"./lib/addons/"}}</script>
 </head>
 <body>
@@ -164,7 +191,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" data-act="gfx">Editor de gráficos e iluminação<small>Sombras, cor da luz base, céu, neblina, brilho</small></button>
   <button class="btn" data-go="sHelp">Controles</button>
   <button class="btn" data-act="ctrl" id="btnCtrl">Modo de controle: Fácil<small>Clique para alternar entre Fácil e Clássico</small></button>
-  <p class="foot">Protótipo 0.1. Jogo original inspirado nos shooters 3D de ação do fim dos anos 90.</p>
+  <p class="foot"><b>Alt+Enter</b>: tela cheia (vale em qualquer tela). Protótipo 0.1. Jogo original inspirado nos shooters 3D de ação do fim dos anos 90.</p>
 </div></section>
 
 <section id="sSalas" class="screen hidden"><div class="col wide">
@@ -239,7 +266,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <p class="tag" id="pauseMis"></p>
   <button class="btn go" id="btnResume">Continuar</button>
   <div id="pauseOpts">
-    <b>Opções</b> <small style="opacity:.7">(valem na hora e ficam salvas)</small>
+    <b>Opções</b> <small style="opacity:.7">(valem na hora e ficam salvas) · Alt+Enter: tela cheia</small>
     <div class="opt"><span>Volume</span><b id="volV"></b><input id="volR" type="range" min="0" max="100" step="5"></div>
     <div class="opt"><span>Dificuldade</span><b id="pDiffLbl"></b></div>
     <div class="opt sub"><span>Auxiliares (IA) matam sozinhos</span><b id="pAllyV"></b><input id="pAlly" type="range" min="0" max="90" step="5"></div>
@@ -267,6 +294,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <h2>Controles</h2>
   <div class="seg" id="ctrlSeg"><button data-ctrl="Fácil">Fácil</button><button data-ctrl="Clássico">Clássico</button></div>
   <table class="keys">
+    <tr><td>Alt + Enter</td><td>Tela cheia: liga e desliga em qualquer tela do jogo</td></tr>
     <tr><td>Mouse</td><td>Câmera e mira, sempre (não precisa clicar). O veículo vira sozinho para onde você olha</td></tr>
     <tr><td>Clique esquerdo</td><td>Arma principal (atira onde está a mira; a cruz pequena mostra para onde a arma aponta de verdade)</td></tr>
     <tr><td>Segurar clique direito (ou E)</td><td>Mísseis/foguetes: segure com o alvo na mira até travar e solte para disparar. Toque rápido dispara no alvo mais alinhado. Todos perseguem o alvo</td></tr>
@@ -290,6 +318,6 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" id="btnHelpBack">Voltar</button>
 </div></section>
 
-<script type="module" src="./main.js?v=20261219b"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
+<script type="module" src="./main.js?v=20261219c"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
 </body>
 </html>
