@@ -187,16 +187,23 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <p class="tag">A frota Ossari chegou à Terra. Assuma a torreta, o tanque e o helicóptero e segure a linha.</p>
   <button class="btn" data-go="sCampaign">Campanha<small>Regiões em sequência, uma missão por vez</small></button>
   <button class="btn" data-go="sArcade">Arcade<small>Ondas infinitas, escolha o veículo</small></button>
-  <button class="btn" data-moba="1" id="btnMoba">MOBA · 3 contra 3<small>3 pistas, ondas de robôs, você e 2 aliados contra 3 pilotos-robô</small></button>
-  <button class="btn" data-moba="2" id="btnMoba2">MOBA · 2 contra 2<small>2 pistas e uma travessa com torre neutra no meio</small></button>
-  <button class="btn" data-moba="5" id="btnMoba5">MOBA · Fortaleza 3 contra 2<small>3 atacam, 2 defendem com torres a mais: 12 minutos</small></button>
-  <button class="btn" data-moba="3" id="btnMoba3">MOBA · 3 bases<small>Uma pista por base, batalha no meio e caminhos para as outras duas</small></button>
-  <button class="btn" data-moba="4" id="btnMoba4">MOBA · Alianças<small>4 equipes que se aliam e se traem</small></button>
+  <button class="btn" data-go="sMoba" id="btnMobas">MOBA<small>5 tipos: 3 contra 3, 2 contra 2, Fortaleza, 3 bases e Alianças</small></button>
   <button class="btn" id="btnSalas">Multijogador<small>Salas para 2 ou 4 jogadores: campanha em conjunto ou MOBA</small></button>
   <button class="btn" data-act="gfx">Editor de gráficos e iluminação<small>Sombras, cor da luz base, céu, neblina, brilho</small></button>
   <button class="btn" data-go="sHelp">Controles</button>
   <button class="btn" data-act="ctrl" id="btnCtrl">Modo de controle: Fácil<small>Clique para alternar entre Fácil e Clássico</small></button>
   <p class="foot"><b>Alt+Enter</b>: tela cheia (vale em qualquer tela). Protótipo 0.1. Jogo original inspirado nos shooters 3D de ação do fim dos anos 90.</p>
+</div></section>
+
+<section id="sMoba" class="screen hidden"><div class="col">
+  <h2>MOBA</h2>
+  <p class="tag">Escolha o tipo de partida.</p>
+  <button class="btn" data-moba="1" id="btnMoba">3 contra 3<small>3 pistas, ondas de robôs, você e 2 aliados contra 3 pilotos-robô</small></button>
+  <button class="btn" data-moba="2" id="btnMoba2">2 contra 2<small>2 pistas e uma travessa com torre neutra no meio</small></button>
+  <button class="btn" data-moba="5" id="btnMoba5">Fortaleza 3 contra 2<small>3 atacam, 2 defendem com torres a mais: 12 minutos</small></button>
+  <button class="btn" data-moba="3" id="btnMoba3">3 bases<small>Uma pista por base, batalha no meio e caminhos para as outras duas</small></button>
+  <button class="btn" data-moba="4" id="btnMoba4">Alianças<small>4 equipes que se aliam e se traem</small></button>
+  <button class="btn" data-go="sMenu">Voltar</button>
 </div></section>
 
 <section id="sSalas" class="screen hidden"><div class="col wide">
@@ -323,7 +330,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" id="btnHelpBack">Voltar</button>
 </div></section>
 
-<script src="./celular.js?v=20261220b"></script><!-- celular: controle de toque + app instalável -->
-<script type="module" src="./main.js?v=20261219c"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
+<script src="./celular.js?v=20261220c"></script><!-- celular: controle de toque + app instalável -->
+<script type="module" src="./main.js?v=20261220b"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
 </body>
 </html>

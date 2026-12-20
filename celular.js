@@ -14,6 +14,23 @@
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => { }));
   }
+  // ---------- atalhos do ícone (toque longo no ícone do app instalado: "shortcuts" do manifest), também no PC
+  // ?atalho=tanque|torreta|heli|todos|moba abre direto a partida, clicando no mesmo botão do menu (main.js não muda)
+  const ATALHOS = { tanque: '[data-arcade="tank"]', torreta: '[data-arcade="turret"]', heli: '[data-arcade="heli"]', todos: '[data-arcade="all"]', moba: '#btnMoba' };
+  const atalho = ATALHOS[qs.get('atalho')];
+  if (atalho) {
+    const t0 = Date.now();
+    const tenta = () => {
+      const b = document.querySelector(atalho);
+      if (window.__CH && b) { // __CH nasce no fim do main.js: os cliques do menu já estão ligados
+        const q = new URLSearchParams(location.search); q.delete('atalho');
+        try { history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '')); } catch (e) { } // recarregar não reabre a partida
+        b.click(); return;
+      }
+      if (Date.now() - t0 < 20000) setTimeout(tenta, 150);
+    };
+    addEventListener('load', () => setTimeout(tenta, 200));
+  }
   if (!ON) return;
 
   // ---------- gráficos leves no celular (main.js não muda: usa a config salva e o objeto de depuração window.__CH)
@@ -123,6 +140,11 @@
   body.toque #topRes span:has(>small:only-child){display:none}
   body.toque #resBar{display:none}
   body.toque.tqInfo #resBar{display:block}
+  /* Modo IA: no celular o painel cobria ZOOM e o radar; agora fica atrás do INFO, no centro, abaixo de II/INFO */
+  body.toque:not(.tqInfo) #aiPanel{display:none!important}
+  body.toque #aiPanel{z-index:32!important;top:80px!important;right:auto!important;left:50%;transform:translateX(-50%) scale(.85);transform-origin:top center;max-height:62vh;overflow:auto}
+  body.toque #aiPanel span[data-ai]{padding:5px 9px!important}
+  #toque .info.ia{border-color:rgba(120,255,200,.95);box-shadow:0 0 10px rgba(120,255,200,.6)}
   body.toque #guide .card{max-height:88vh;overflow:auto}
   body.toque #guideRows td:first-child{color:#8fffe1;white-space:nowrap}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
@@ -197,6 +219,14 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
 
 
+  // ---------- Modo IA atrás do INFO: com o painel escondido, o INFO brilha e vira "INFO·IA" quando o Modo IA está ligado
+  let iaLast = null;
+  function iaBadge() {
+    const p = document.getElementById('aiPanel');
+    const on = !!(p && /MODO IA: LIGADO/.test(p.textContent || ''));
+    if (on === iaLast) return; iaLast = on;
+    infoBt.classList.toggle('ia', on); infoBt.textContent = on ? 'INFO·IA' : 'INFO'; infoBt.style.fontSize = on ? '9px' : '';
+  }
   // ---------- INFO: mostra/esconde o resumo do exército e dos inimigos (no celular fica escondido para não cobrir a cena)
   const infoBt = root.querySelector('#tqInfo');
   infoBt.addEventListener('touchstart', e => { kill(e); vibra(10); document.body.classList.toggle('tqInfo'); infoBt.classList.toggle('x', document.body.classList.contains('tqInfo')); }, { passive: false });
@@ -301,7 +331,7 @@
         try { const o = window.screen && window.screen.orientation; const p = o && o.lock && o.lock('landscape'); p && p.catch && p.catch(() => { }); } catch (e) { }
       }
     }
-    if (show) { capGfx(); syncExtras(); rotulos(performance.now()); }
+    if (show) { capGfx(); syncExtras(); rotulos(performance.now()); iaBadge(); }
     fpsTick(performance.now(), show);
     requestAnimationFrame(tick);
   }
