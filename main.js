@@ -3417,7 +3417,7 @@ function updateResources(dt) {
 function drawResources() {
   let el = $('resBar'); if (!el) { el = document.createElement('div'); el.id = 'resBar'; el.style.cssText = 'margin-top:6px;font-size:12px;line-height:1.5;opacity:.92'; const o = $('obj'); if (!o) return; o.appendChild(el); }
   const army = armyCount();
-  el.innerHTML = `<span style="color:#7dffa8;margin-right:9px">🪖 Exército ${army.ativos}/${army.total} em combate${army.espera ? ' · ' + army.espera + ' em espera' : ''}</span><span style="color:#ff8a7a">☠ Inimigos ${army.ini} (✈ ${army.ar} · ⛟ ${army.chao})</span><br><span style="color:#ffd27a;margin-right:9px">👷 Técnicos ${G.techs || 0}/${TECH_MAX}${JOBS.length ? ' · ' + JOBS.length + ' em serviço' : ''} <small>(B: contratar ${costTxt(TECH_COST)})</small></span><span style="color:#9fd8ff;margin-right:9px">🔧 T: tecnologias ${G.tech ? Object.keys(G.tech).length : 0}/${TECHS.length}${LANE.dip ? ' · J: alianças' : ''}</span>`;
+  el.innerHTML = `<span style="color:#7dffa8;margin-right:9px">🛡️ Exército ${army.ativos}/${army.total} em combate${army.espera ? ' · ' + army.espera + ' em espera' : ''}</span><span style="color:#ff8a7a">☠ Inimigos ${army.ini} (✈ ${army.ar} · ⛟ ${army.chao})</span><br><span style="color:#ffd27a;margin-right:9px">👷 Técnicos ${G.techs || 0}/${TECH_MAX}${JOBS.length ? ' · ' + JOBS.length + ' em serviço' : ''} <small>(B: contratar ${costTxt(TECH_COST)})</small></span><span style="color:#9fd8ff;margin-right:9px">🔧 T: tecnologias ${G.tech ? Object.keys(G.tech).length : 0}/${TECHS.length}${LANE.dip ? ' · J: alianças' : ''}</span>`;
   drawTopRes();
 }
 // 17/12: barra de recursos no topo da tela (estilo jogo de estratégia): ícone, nome e quantidade
@@ -3428,7 +3428,7 @@ function drawTopRes() {
   el.innerHTML = Object.keys(ic).map(k => { const v = Math.floor(G.res[k] || 0), low = k !== 'minerio' && v < 30, cap = resCap(k); return '<span data-res="' + k + '"' + (low ? ' class="low"' : '') + ' title="Clique: o disco coleta este primeiro">' + (pr ? '<em>' + (SUP_PRIO.indexOf(k) + 1) + 'º</em>' : '') + '<i>' + ic[k] + '</i><small>' + nm[k] + '</small><b>' + v + (cap < Infinity ? '<small>/' + cap + '</small>' : '') + '</b></span>'; }).join('')
     + (dm ? '<span data-disco="1" title="K: troca o modo do disco"><i>🛸</i><small>Disco</small><b>' + DISCO_MODOS[G.discoModo || 'coleta'] + ' <small>(K)</small></b></span>' : '')
     + (G.mission && G.mission.arcade ? '<span><small>No mapa: ' + Object.entries(ARC.left).map(([k, n]) => ic[k] + ' ' + n).join(' ') + '</small></span>' : '')
-    + '<span><i>🪖</i><small>Exército</small><b>' + armyCount().ativos + '</b></span>';
+    + '<span><i>🛡️</i><small>Exército</small><b>' + armyCount().ativos + '</b></span>';
   el.style.display = G.state === 'play' ? 'flex' : 'none';
 }
 function baseSupply(name) { let a = 0, n = 0; for (const b of buildings) if (b.name === name && tmB(b) === 'A') { n++; if (b.alive) a += Math.max(0, b.hp) / b.maxHp; } return n ? a / n : 1; }
@@ -7039,7 +7039,7 @@ function updatePlayer(dt) {
     const still = v.def.plane ? (v.onGround && v.spd < 3) : v.cls === 'heli' ? (v.pos.y - heliGround(v) < 1.5 && Math.hypot(v.vel.x, v.vel.z) < 2) : Math.abs(v.speed) < 1;
     if (dpad < (v.cls === 'heli' ? 11 : 9) && still) {
       const fuelK = baseSupply('Combustível'), ammoK = baseSupply('Arsenal');
-      G.rearm = true;
+      G.rearm = true; G.rearmNeed = v.hp < v.maxHp - .5 || (v.fuel !== undefined && v.fuel < .995) || v.def.weapons.some((w, i) => w.ammo !== undefined && v.ammo[i] < w.ammo); // 20/12: tudo cheio = sem aviso no meio da tela
       v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .08 * dt); oficina(v, dt);
       const R0 = G.res || (resetResources(), G.res);
       if (ammoK > 0 && R0.municao > 0 && R0.energia > 0) v.def.weapons.forEach((w, i) => { if (w.ammo !== undefined && v.ammo[i] < w.ammo && !rackLim(v, i)) { v.reloadT[i] += dt * 4 * ammoK; R0.municao = Math.max(0, R0.municao - 3 * dt); } });
@@ -7549,8 +7549,9 @@ function updateCollisions(dt) {
       if (vn > 2) {
         const J = 1.3 * vn / (1 / ma + 1 / mb); a.vel.addScaledVector(n, -J / ma); b.vel.addScaledVector(n, J / mb);
         const E = impactEnergy(ma, mb, vn), dmg = E / J_PER_HP;
-        if (a.kind === 'drone') detonateDrone(a); else hurtEnemy(a, dmg);
-        if (b.kind === 'drone') { if (b.alive) detonateDrone(b); } else hurtEnemy(b, dmg);
+        const chefe = q => q.kind === 'dropship' || q.boss; // 20/12: a escolta raspando na matriz a derrubava sem passar pelo escudo (Colosso a 40 m/s = 689 de vida)
+        if (a.kind === 'drone') detonateDrone(a); else if (!chefe(a)) hurtEnemy(a, dmg);
+        if (b.kind === 'drone') { if (b.alive) detonateDrone(b); } else if (!chefe(b)) hurtEnemy(b, dmg);
         collisionFx(_c.copy(a.pos).addScaledVector(n, d * .5), E, n);
         if (!a.alive || a.dying) break;
       }
@@ -9297,7 +9298,7 @@ function markEl(i) {
   document.body.appendChild(el); return (MARKS[i] = el);
 }
 function updateMarks() {
-  let n = 0;
+  let n = 0; const usados = []; // 20/12: textos já postos neste quadro (dois prédios iguais lado a lado não empilham o nome)
   const show = (pos, rad, label, f, isVeh, wait, foe) => {
     _mk.copy(pos).project(camera); if (_mk.z > 1 || Math.abs(_mk.x) > 1.05 || Math.abs(_mk.y) > 1.05) return;
     const d = camera.position.distanceTo(pos); if (d < 6) return;
@@ -9311,6 +9312,8 @@ function updateMarks() {
     box.style.borderColor = col; box.style.boxShadow = '0 0 6px ' + (foe ? '#ff3a2a99' : isVeh ? '#1fd86a99' : '#2a7fff99');
     el.style.color = foe ? '#ffd6cf' : isVeh ? '#d4ffe2' : '#cfe6ff'; el.style.opacity = wait ? .55 : 1;
     el.children[1].textContent = label + (wait ? ' · em espera' : ' · ' + Math.ceil(f * 100) + '%');
+    const ty = y - px / 2 + (isVeh ? px : 0), cheio = usados.some(u => Math.abs(u[0] - x) < 78 && Math.abs(u[1] - ty) < 15);
+    el.children[1].style.visibility = el.children[2].style.visibility = cheio ? 'hidden' : ''; if (!cheio) usados.push([x, ty]);
     const bar = el.children[2].firstChild; bar.style.width = (f * 100) + '%'; bar.style.background = foe || f > .5 ? col : f > .25 ? '#ffc14a' : '#ff5a4a';
   };
   if (G.state === 'play') { coopMarks(show); mobaMarks(show); }
@@ -10173,10 +10176,18 @@ function armParked(v) {
 }
 const _aw = new THREE.Vector3(), _av = new THREE.Vector3();
 function slotWorld(s, out) { return s.m.getWorldPosition(out); }
+// 20/12: contorna o prédio em vez de atravessar: desliza pela borda, sempre para o mesmo lado até sair dele (h guarda o lado)
+function desviaPredios(p, tx, tz, dx, dz, st, h, folga) {
+  for (const b of buildings) { if (!b.alive || b.lifted) continue;
+    const ex = p.x - b.pos.x, ez = p.z - b.pos.z, r = b.radius + folga, e = Math.hypot(ex, ez); if (e >= r || e < 1e-3 || Math.hypot(tx - b.pos.x, tz - b.pos.z) < r) continue;
+    const nx = ex / e, nz = ez / e; if (!h.desv || h.desv.b !== b) h.desv = { b, s: (nx * dz - nz * dx) > 0 ? -1 : 1 }; const s = h.desv.s; p.x = b.pos.x + nx * r - nz * s * st; p.z = b.pos.z + nz * r + nx * s * st; }
+}
 function walkTo(w, tx, tz, sp, dt, mode) {
   const dx = tx - w.pos.x, dz = tz - w.pos.z, d = Math.hypot(dx, dz);
   if (d < .12) { w.mode = mode === 'empurra' ? 'parado' : mode === 'carrega' ? 'pega' : 'parado'; return true; }
-  const st = Math.min(d, sp * dt); w.pos.x += dx / d * st; w.pos.z += dz / d * st; w.pos.y = Math.max(heightAt(w.pos.x, w.pos.z), region.water);
+  const st = Math.min(d, sp * dt); w.pos.x += dx / d * st; w.pos.z += dz / d * st;
+  desviaPredios(w.pos, tx, tz, dx, dz, st, w, .7);
+  w.pos.y = Math.max(heightAt(w.pos.x, w.pos.z), region.water);
   w.yaw += clamp(angDiff(Math.atan2(dx, dz), w.yaw), -6 * dt, 6 * dt); w.ph += st * (mode === 'corre' ? 2.6 : 3.4); w.mode = mode; return false;
 }
 function armStep(dt) {
@@ -10201,7 +10212,7 @@ function armStep(dt) {
     if (job.ph === 'ida' || job.ph === 'volta' || job.ph === 'refaz') {
       const goal = job.ph === 'ida' ? job.spot : ARMR.home.clone().add(new THREE.Vector3(4, 0, 0));
       const dx = goal.x - C.position.x, dz = goal.z - C.position.z, d = Math.hypot(dx, dz), cy = Math.atan2(dx, dz);
-      if (d > .3) { const st = Math.min(d, (d > 20 ? 4.2 : 2.4) * dt); C.position.x += dx / d * st; C.position.z += dz / d * st; C.rotation.y += clamp(angDiff(cy, C.rotation.y), -2 * dt, 2 * dt); }
+      if (d > .3) { const st = Math.min(d, (d > 20 ? 4.2 : 2.4) * dt); C.position.x += dx / d * st; C.position.z += dz / d * st; desviaPredios(C.position, goal.x, goal.z, dx, dz, st, C.userData, 2.2); C.rotation.y += clamp(angDiff(cy, C.rotation.y), -2 * dt, 2 * dt); }
       C.position.y = Math.max(heightAt(C.position.x, C.position.z), region.water);
       // A empurra pela barra (atrás do carrinho); B e C andam ao lado
       const bx = C.position.x - Math.sin(C.rotation.y) * 2.05, bz = C.position.z - Math.cos(C.rotation.y) * 2.05;
@@ -10273,7 +10284,7 @@ function compileAll() {
   const g = new THREE.Group(); g.visible = false; // invisível: o compile do three percorre tudo (luzes só as visíveis); o desenho não
   const mats = new Set([PMAT.bullet, PMAT.bulletE, PMAT.shell, PMAT.missile, PMAT.plasma, PMAT.lob, PMAT.bomb, FB_MAT, AIB_MAT, TRACTOR_MAT, SONIC_MAT, M.ruin, M.rock]);
   for (const k in TEMPL) { const t = TEMPL[k].clone(); g.add(t);
-    t.traverse(o => { if (o.isMesh && o.material) for (const m of [].concat(o.material)) if (m.color) mats.add(m.clone()); }); } // armorUp clona o material
+    t.traverse(o => { if (o.isMesh && o.material) for (const m of [].concat(o.material)) if (m.color) mats.add(cloneMat(m)); }); } // armorUp usa cloneMat (20/12): aquece o mesmo programa que a onda blindada vai usar
   for (const m of mats) if (m && m.isMaterial) g.add(warmObj(m));
   // material de malha instanciada que aparece também numa peça comum (árvore caindo, destroço…): a variante sem instância
   // é outro programa (congelava ~1,2 s na 1ª vez)
@@ -10295,7 +10306,7 @@ function preloadMission() {
   // espera a tela de carregamento aparecer, então compila tudo de uma vez (compileAsync às vezes não terminava)
   requestAnimationFrame(() => setTimeout(() => {
     if (tok !== G.loadTok) return;
-    try { compileAll(); composer.render(); } catch (e) { console.warn('compileAll', e); } // shaders de tudo + 1º quadro (pós + sombras) atrás da tela
+    const t0 = performance.now(); try { compileAll(); composer.render(); } catch (e) { console.warn('compileAll', e); } G.cargaMs = Math.round(performance.now() - t0); // 20/12: medida do carregamento (programas + 1º quadro) // shaders de tudo + 1º quadro (pós + sombras) atrás da tela
     requestAnimationFrame(done);
   }, 30));
 }
@@ -10726,7 +10737,7 @@ function updateHud(dt) {
     msg = v.rotorDead ? 'HÉLICE DESTRUÍDA · o helicóptero não voa mais' : 'HÉLICE DANIFICADA · ' + Math.round(v.rotorHp * 100) + '%' + (nb ? ' · ' + nb + (nb > 1 ? ' PÁS QUEBRADAS' : ' PÁ QUEBRADA') + ' — POUSE' : ''); bad = true; }
   if (G.altFlash > 0) G.altFlash -= dt;
   if (ARMR.msg && !msg) msg = ARMR.msg;
-  if (G.rearm && !msg) { const k = G.supplyK || [1, 1];
+  if (G.rearm && G.rearmNeed && !msg) { const k = G.supplyK || [1, 1];
     msg = (k[1] > 0 ? 'REARMANDO' : 'SEM MUNIÇÃO NA BASE') + ' · ' + (k[0] > 0 ? 'ABASTECENDO ' + Math.round((v.fuel ?? 1) * 100) + '%' : 'SEM COMBUSTÍVEL NA BASE') + ' · REPARO ' + Math.round(v.hp / v.maxHp * 100) + '%'; }
   if (G.autoAim && G.autoTgt && !msg) msg = 'MIRA AUTOMÁTICA · ' + G.autoTgt.def.name;
   if (G.zoom > 1 && !msg) msg = 'ZOOM ' + G.zoom + '×';
