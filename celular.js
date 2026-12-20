@@ -16,6 +16,48 @@
   }
   if (!ON) return;
 
+  // ---------- gráficos leves no celular (main.js não muda: usa a config salva e o objeto de depuração window.__CH)
+  // 1) antes do jogo carregar: na 1ª vez em tela de toque, grava no 'ch_gfx8' as opções que sobrevivem à troca de
+  //    clima de cada missão (KEEP_KEYS): sem texturas PBR grandes (economiza dados), menos partículas, ajuste automático ligado.
+  // 2) em cada partida: limita resolução, AO e sombras caras, que o clima da missão religa.
+  // Desligar: abrir com ?leve=0 (fica salvo). Religar: ?leve=1.
+  const lk = qs.get('leve'); if (lk === '0' || lk === '1') try { localStorage.setItem('ch_cel_leve', lk); } catch (e) { }
+  let LEVE = true; try { LEVE = localStorage.getItem('ch_cel_leve') !== '0'; } catch (e) { }
+  if (LEVE) try {
+    if (!localStorage.getItem('ch_cel_q1')) {
+      const g = JSON.parse(localStorage.getItem('ch_gfx8') || '{}');
+      Object.assign(g, { pbr: false, particles: Math.min(g.particles ?? 1, .6), autoQ: true });
+      localStorage.setItem('ch_gfx8', JSON.stringify(g)); localStorage.setItem('ch_cel_q1', '1');
+    }
+  } catch (e) { }
+  const CAP = { resolution: .75, ao: false, colorShadows: false, lampShadows: false, headShadows: false, towerShadows: false, shadowRes: 1024 };
+  function capGfx() { // chamado a cada quadro em partida; só mexe (e reaplica) quando o clima da missão religou algo caro
+    const CH = window.__CH; if (!LEVE || !CH || !CH.S || !CH.applyGfx) return false;
+    const S = CH.S; let mud = false;
+    if (S.resolution > CAP.resolution) { S.resolution = CAP.resolution; mud = true; }
+    if (S.shadowRes > CAP.shadowRes) { S.shadowRes = CAP.shadowRes; mud = true; }
+    for (const k of ['ao', 'colorShadows', 'lampShadows', 'headShadows', 'towerShadows']) if (S[k]) { S[k] = false; mud = true; }
+    if (mud) try { CH.applyGfx(); } catch (e) { }
+    return mud;
+  }
+  // FPS no canto nos primeiros 10 s de cada partida (para o Thales ver se roda liso)
+  const fpsEl = document.createElement('div');
+  fpsEl.id = 'tqFps';
+  fpsEl.style.cssText = 'position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:31;font:600 12px system-ui;color:#9f9;background:#0008;padding:2px 8px;border-radius:8px;pointer-events:none;display:none';
+  const FPS = { t0: 0, n: 0, last: 0, until: 0 };
+  function fpsTick(now, show) {
+    if (!show) { fpsEl.style.display = 'none'; FPS.until = 0; return; }
+    if (!FPS.until) { FPS.until = now + 10000; FPS.t0 = now; FPS.n = 0; }
+    if (now > FPS.until) { fpsEl.style.display = 'none'; return; }
+    FPS.n++;
+    if (now - FPS.t0 >= 1000) {
+      const f = Math.round(FPS.n * 1000 / (now - FPS.t0)); FPS.t0 = now; FPS.n = 0; FPS.last = f;
+      fpsEl.textContent = f + ' FPS' + (LEVE ? ' · leve' : ''); fpsEl.style.color = f >= 45 ? '#9f9' : f >= 28 ? '#ff6' : '#f77';
+      fpsEl.style.display = 'block';
+    }
+  }
+  window.__toqueGfx = { capGfx, CAP, get leve() { return LEVE; }, FPS };
+
   // ---------- estado do controle virtual (índices do layout "standard" da Gamepad API)
   const axes = [0, 0, 0, 0];
   const held = new Array(17).fill(false);
@@ -85,7 +127,7 @@
     <div class="bt pausa" data-b="9">II</div>`;
   const gira = document.createElement('div'); gira.id = 'toqueGira';
   gira.innerHTML = '<div>📱↻<br><br>Vire o celular deitado para jogar.</div>';
-  const mount = () => { document.body.appendChild(root); document.body.appendChild(gira); document.body.classList.add('toque'); };
+  const mount = () => { document.body.appendChild(root); document.body.appendChild(gira); document.body.appendChild(fpsEl); document.body.classList.add('toque'); };
   if (document.body) mount(); else addEventListener('DOMContentLoaded', mount);
 
   const vibra = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) { } };
@@ -155,6 +197,8 @@
         try { const o = window.screen && window.screen.orientation; const p = o && o.lock && o.lock('landscape'); p && p.catch && p.catch(() => { }); } catch (e) { }
       }
     }
+    if (show) capGfx();
+    fpsTick(performance.now(), show);
     requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);
