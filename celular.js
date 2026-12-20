@@ -109,7 +109,22 @@
   body.toque #status,body.toque #weap{padding:4px 8px;font-size:10px;line-height:1.25}
   body.toque #status label{display:none} body.toque #status .bar{margin:2px 0}
   body.toque #obj{font-size:11px;padding:5px 8px;max-width:38vw}
-  body.toque #vehPanel{opacity:.55;transform:scale(.8);transform-origin:left center}`;
+  body.toque #vehPanel{opacity:.55;transform:scale(.8);transform-origin:left center}
+  #toque .pausa{top:30px}
+  #toque .info{width:44px;height:44px;left:50%;top:30px;margin-left:30px;border-radius:12px;font-size:11px}
+  #toque .extra{width:56px;height:56px;left:180px;bottom:150px;font-size:11px;border-color:rgba(255,220,120,.7)}
+  #toque .extra.e2{left:180px;bottom:216px}
+  #tqFps{top:80px!important}
+  body.toque #topRes{height:24px;gap:2px;font-size:11px}
+  body.toque #topRes span{padding:0 6px;gap:3px}
+  body.toque #topRes small{display:none}
+  body.toque #topRes i{font-size:13px}
+  body.toque #topRes b{min-width:0}
+  body.toque #topRes span:has(>small:only-child){display:none}
+  body.toque #resBar{display:none}
+  body.toque.tqInfo #resBar{display:block}
+  body.toque #guide .card{max-height:88vh;overflow:auto}
+  body.toque #guideRows td:first-child{color:#8fffe1;white-space:nowrap}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
   const root = document.createElement('div'); root.id = 'toque';
@@ -124,7 +139,8 @@
     <div class="bt troca" data-b="3">TROCA</div>
     <div class="bt cam" data-b="2">CÂM</div>
     <div class="bt zoom" data-k="KeyZ">ZOOM</div>
-    <div class="bt pausa" data-b="9">II</div>`;
+    <div class="bt pausa" data-b="9">II</div>
+    <div class="bt info" id="tqInfo">INFO</div>`;
   const gira = document.createElement('div'); gira.id = 'toqueGira';
   gira.innerHTML = '<div>📱↻<br><br>Vire o celular deitado para jogar.</div>';
   const mount = () => { document.body.appendChild(root); document.body.appendChild(gira); document.body.appendChild(fpsEl); document.body.classList.add('toque'); };
@@ -167,6 +183,7 @@
   // ---------- botões
   const key = (type, code) => dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true }));
   for (const el of root.querySelectorAll('.bt')) {
+    if (el.id === 'tqInfo') continue; // INFO tem toque próprio (liga/desliga)
     const b = el.dataset.b != null ? +el.dataset.b : null, k = el.dataset.k;
     el.addEventListener('touchstart', e => {
       kill(e); el.classList.add('x'); vibra(b === 7 ? 8 : 15);
@@ -178,6 +195,93 @@
   }
   const releaseAll = () => { held.fill(false); endMove(); endAim(); for (const el of root.querySelectorAll('.bt.x')) el.classList.remove('x'); };
   document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+
+
+  // ---------- INFO: mostra/esconde o resumo do exército e dos inimigos (no celular fica escondido para não cobrir a cena)
+  const infoBt = root.querySelector('#tqInfo');
+  infoBt.addEventListener('touchstart', e => { kill(e); vibra(10); document.body.classList.toggle('tqInfo'); infoBt.classList.toggle('x', document.body.classList.contains('tqInfo')); }, { passive: false });
+
+  // ---------- botões extras por veículo: teclas que o controle de videogame não tem (Q, Espaço, Shift, R)
+  const EXTRA = {
+    tank: [['KeyQ', 'AUTO', 'tap'], ['Space', 'FREIO']], corisco: [['Space', 'FREIO']], hover: [['Space', 'FREIO']],
+    heli: [['ShiftLeft', 'TURBO']], jet: [['ShiftLeft', 'TURBO']],
+  };
+  function extrasPara(p) {
+    if (!p) return [];
+    const l = (EXTRA[p.kind] || EXTRA[p.cls] || []).slice();
+    if (p.def && p.def.weapons && p.def.weapons[2] && !l.some(x => x[0] === 'KeyR')) l.push(['KeyR', 'ONDA']); // 3ª arma (R)
+    return l.slice(0, 2);
+  }
+  let extraSig = '';
+  function syncExtras() {
+    const CH = window.__CH; let p = null; try { p = CH && CH.player; } catch (e) { }
+    const l = extrasPara(p), sig = l.map(x => x[0]).join();
+    if (sig === extraSig) return; extraSig = sig;
+    for (const el of root.querySelectorAll('.extra')) { if (el.classList.contains('x') && el.dataset.k) key('keyup', el.dataset.k); el.remove(); }
+    l.forEach(([code, txt, modo], i) => {
+      const el = document.createElement('div'); el.className = 'bt extra' + (i ? ' e2' : ''); el.textContent = txt; el.dataset.k = code;
+      el.addEventListener('touchstart', e => { kill(e); el.classList.add('x'); vibra(12); key('keydown', code); if (modo === 'tap') setTimeout(() => key('keyup', code), 60); }, { passive: false });
+      const up = e => { kill(e); el.classList.remove('x'); if (modo !== 'tap') key('keyup', code); };
+      el.addEventListener('touchend', up, { passive: false }); el.addEventListener('touchcancel', up, { passive: false });
+      root.appendChild(el);
+    });
+  }
+  window.__toqueExtras = { extrasPara, syncExtras };
+
+  // ---------- textos do jogo falam de mouse e teclado: no celular viram os botões da tela
+  const KEYCOL = {
+    'Mouse': 'Arrastar na direita', 'Clique esquerdo': 'FOGO', 'Clique direito': 'MÍSSIL', 'Segurar clique direito': 'Segurar MÍSSIL',
+    'W A S D ou setas': 'Analógico esquerdo', 'W A S D': 'Analógico esquerdo', 'W · S': 'Analógico ↑ · ↓', 'A · D': 'Analógico ← · →',
+    'Roda · Espaço · C': '▲ · ▼', 'Roda do mouse': '▲ · ▼', 'Page Up · Page Down': '▲ · ▼', 'V': 'CÂM', 'Z ou roda': 'ZOOM', 'Z': 'ZOOM',
+    'Q': 'AUTO', 'Espaço': 'FREIO', 'Shift': 'TURBO', 'R': 'ONDA',
+  };
+  const TROCAS = [
+    [/\s*\(ou a tecla E\)/g, ''], [/\s*Aperte G a qualquer momento para abrir o editor de gráficos e iluminação\./g, ''],
+    [/\(também Espaço · C\)/g, ''], [/Subir · descer pelo teclado\s*/g, 'Subir · descer'],
+    [/[Ss]egur(e|ar) (o )?clique direito/g, (m, a) => 'segur' + a + ' MÍSSIL'], [/[Cc]lique (o )?direito/g, 'MÍSSIL'], [/[Cc]lique esquerdo/g, 'FOGO'],
+    [/[Cc]lique esq\./g, 'FOGO'], [/\besq\./g, 'FOGO'], [/\bdir\./g, 'MÍSSIL'],
+    [/Leve o cursor até a BORDA \(ou um canto, na diagonal\) e a torre gira para lá/g, 'Arraste o dedo no lado direito e a torre gira junto'],
+    [/borda ou canto da tela gira a torre/g, 'arrastar o dedo gira a torre'], [/\b(seguem|segue) o cursor/g, '$1 o dedo'],
+    [/[Mm]ova o mouse/g, 'Arraste o dedo no lado direito'], [/[Rr]oda do mouse/g, '▲ ▼'], [/puxe o mouse/g, 'puxe a mira'],
+    [/\b[Oo] mouse\b/g, 'O dedo direito'], [/\bmouse\b/g, 'dedo direito'], [/\bMouse\b/g, 'Dedo direito'],
+    [/W A S D ou setas|W A S D|WASD/g, 'analógico'], [/\bW · S\b/g, '↑ · ↓'], [/\bA · D\b/g, '← · →'], [/\bS dá ré/g, '↓ dá ré'], [/\bW\b/g, '↑'],
+    [/\bV (alterna|muda)/g, 'CÂM $1'], [/\bF troca para/g, 'TROCA leva para'], [/\bQ liga/g, 'AUTO liga'], [/\(Q desliga\)/g, '(AUTO desliga)'],
+    [/Z ou a roda dão zoom/g, 'ZOOM dá zoom'], [/\bpuxe o Espaço/g, 'segure FREIO'], [/\bEspaço\b/g, 'FREIO'], [/\bR = /g, 'ONDA = '],
+  ];
+  const tq = t => { let r = t; for (const [a, b] of TROCAS) r = r.replace(a, b); return r; };
+  function traduzGuia() {
+    const rows = document.getElementById('guideRows'); if (!rows) return;
+    for (const tr of [...rows.rows]) {
+      const [k, v] = tr.cells; if (!k || !v) continue;
+      if (k.textContent === 'Setas') { tr.remove(); continue; } // "também giram a mira": não existe no toque
+      if (KEYCOL[k.textContent]) k.textContent = KEYCOL[k.textContent];
+      const nv = tq(v.textContent); if (nv !== v.textContent) v.textContent = nv;
+    }
+    const ok = document.getElementById('guideOk'); if (ok && /\(Enter\)/.test(ok.textContent)) ok.textContent = ok.textContent.replace(/\s*\(Enter\)/, '');
+  }
+  function traduzDica() {
+    const h = document.getElementById('hint'); if (!h) return;
+    const nv = tq(h.textContent); if (nv !== h.textContent) h.textContent = nv;
+  }
+  window.__toqueTexto = { tq, traduzGuia, traduzDica };
+  const observa = () => {
+    const rows = document.getElementById('guideRows'), h = document.getElementById('hint');
+    if (rows) new MutationObserver(traduzGuia).observe(rows, { childList: true, subtree: true });
+    if (h) new MutationObserver(traduzDica).observe(h, { childList: true, characterData: true, subtree: true });
+    traduzGuia(); traduzDica();
+  };
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', observa); else observa();
+
+  // ---------- rótulos dos prédios: no celular só aparecem quando o prédio está danificado (com 100% eles se amontoam)
+  let lblT = 0;
+  function rotulos(now) {
+    if (now - lblT < 250) return; lblT = now;
+    for (const t of document.querySelectorAll('.mkTxt')) {
+      const box = t.previousElementSibling, predio = box && box.style.display === 'none';
+      const v = predio && / 100%$/.test(t.textContent) ? 'hidden' : '';
+      if (t.style.visibility !== v) t.style.visibility = v;
+    }
+  }
 
   // ---------- só aparece durante a partida (HUD visível e nenhuma tela/guia aberta)
   let tried = false;
@@ -197,7 +301,7 @@
         try { const o = window.screen && window.screen.orientation; const p = o && o.lock && o.lock('landscape'); p && p.catch && p.catch(() => { }); } catch (e) { }
       }
     }
-    if (show) capGfx();
+    if (show) { capGfx(); syncExtras(); rotulos(performance.now()); }
     fpsTick(performance.now(), show);
     requestAnimationFrame(tick);
   }
