@@ -3451,7 +3451,7 @@ function teamIntegrity(t) { // MOBA de alianças: o que resta da base de cada eq
 const VEH = {
   turret: { name: 'Torreta AA Tupã', mass: Infinity, hp: 650, radius: 4.2, cam: { dist: 13, height: 6.5, pivot: 4 },
     weapons: [{ name: 'Canhão 35mm', rate: 9, speed: 560, dmg: 14, spread: .5, kind: 'bullet' },
-              { name: 'Mísseis SAM', rate: 3, speed: 185, dmg: 160, splash: 9, ammo: 24, reload: 2.2, kind: 'missile' } /* 17/12: torre é quem mais leva mísseis (24) e dispara tão rápido quanto o helicóptero */] },
+              { name: 'Mísseis SAM', rate: 3, speed: 185, dmg: 160, splash: 9, ammo: 24, reload: 2, kind: 'missile' } /* 17/12: torre é quem mais leva mísseis (24) e dispara tão rápido quanto o helicóptero */] },
   tank: { name: 'Tanque Jaguar', mass: 55000, armor: .5, hp: 560, radius: 4.6, cam: { dist: 15, height: 5, pivot: 3 },
     weapons: [{ name: 'Míssil reto (canhão)', rate: 1.1, speed: 320, dmg: 210, splash: 12, kind: 'missile', reto: true }, // 17/12: sem metralhadora; reto, mais forte, só com a mira automática
               { name: 'Míssil perseguidor (lança-mísseis do teto)', rate: .9, speed: 210, dmg: 150, splash: 11, ammo: 4, reload: 2.6, kind: 'missile', fromBarrel: true }] },
@@ -9661,10 +9661,10 @@ function updateCamera(dt) {
 // (dirs), inimigos mais certeiros e rápidos (heat) e combinações ar + terra.
 const MISSIONS = [
   { id: 't1', title: 'Calibração', vehicles: ['turret'], preset: 'Noite Ossari (retrô)', heat: .3, dirs: 1,
-    brief: 'Recruta, bem-vindo à Base Avançada Pico-7. Dez drones explosivos vêm de várias direções, rápidos como caças (cerca de 290 km/h), e mergulham direto na torre. Assuma a Torreta AA Tupã e derrube todos antes que acertem. Antes, veja os operários do Arsenal completarem os mísseis da torre.',
+    brief: 'Recruta, bem-vindo à Base Avançada Pico-7. Dez drones explosivos vêm de várias direções, rápidos como caças (cerca de 290 km/h), e mergulham direto na torre. Assuma a Torreta AA Tupã e derrube todos antes que acertem.',
     objectives: [{ type: 'kill', what: 'drone', n: 10, label: 'Destrua os 10 drones explosivos' }],
-    waves: [{ at: 22, spawn: { drone: { n: 10, stream: { dist: 1000, kmh: 290, gap: .8, alt: 55, leque: 70 } } }, msg: 'Drones explosivos a 1 km, rápidos como caças e espalhados: vão mergulhar na torre!' }],
-    hints: [{ t: 20.5, txt: 'Mova o mouse para girar a torreta (ela segue a mira). Clique esquerdo dispara o canhão. Rajadas longas superaquecem: solte de vez em quando.' }, { t: 27, txt: 'Mísseis SAM (24): SEGURE o clique direito (ou a tecla E) com o alvo na mira até o anel fechar e aparecer TRAVADO; solte para disparar. Continue segurando e a torre marca os outros inimigos do radar: ao soltar, sai 1 míssil para cada um.' }, { t: 6, txt: 'Atenção: estes drones são explosivos. Quando piscam rápido, mergulham na torreta. Derrube antes!' }, { t: 18, txt: 'Mísseis recarregam sozinhos. Aperte G a qualquer momento para abrir o editor de gráficos e iluminação.' }] },
+    waves: [{ at: 1, spawn: { drone: { n: 10, stream: { dist: 1000, kmh: 290, gap: .8, alt: 55, leque: 70 } } }, msg: 'Drones explosivos a 1 km, rápidos como caças e espalhados: vão mergulhar na torre!' }],
+    hints: [{ t: 1, txt: 'Mova o mouse para girar a torreta (ela segue a mira). Clique esquerdo dispara o canhão. Rajadas longas superaquecem: solte de vez em quando.' }, { t: 7, txt: 'Atenção: estes drones são explosivos. Quando piscam rápido, mergulham na torreta. Derrube antes!' }, { t: 13, txt: 'Mísseis SAM (24): SEGURE o clique direito (ou a tecla E) com o alvo na mira até o anel fechar e aparecer TRAVADO; solte para disparar. Continue segurando e a torre marca os outros inimigos do radar: ao soltar, sai 1 míssil para cada um.' }, { t: 23, txt: 'Os mísseis da torre voltam sozinhos, 1 a cada 2 segundos. Aperte G a qualquer momento para abrir o editor de gráficos e iluminação.' }] },
   { id: 't2', title: 'Primeiro Contato', vehicles: ['turret'], preset: 'Savana em faixas', heat: .4, dirs: 1,
     brief: 'Não eram meteoros. Naves desconhecidas atravessaram a órbita e mergulham em direção à serra. O comando confirma: são hostis. Segure a base com a torreta até a força aérea se reorganizar.',
     objectives: [{ type: 'waves', label: 'Repila as três ondas de ataque' }, { type: 'protect', min: .4, label: 'Mantenha a base acima de 40%' }],
@@ -9910,7 +9910,6 @@ const MOBA_ALI = { id: 'moba4', cat: 'moba', title: 'MOBA · Alianças (4 equipe
 
 let objectives = [], waveIdx = 0, waveDelay = 0, hintIdx = 0, ringMesh = null;
 function startMission(m, arcadeVeh) {
-  G.tutRec = G.tutWait = G.tutSkip = null; { const b = $('tutRec'); if (b) b.style.display = 'none'; }
   G.salvos = null; G.marks = []; G.holdT = 0; G.salvoTgt = null; G.flareMsg = false;
   G.dda = null; // dificuldade procedural recomeça (ddaStep lê as derrotas desta missão)
   commanderReset(m);
@@ -9978,7 +9977,7 @@ function warmObj(mat) { return mat.isSpriteMaterial ? new THREE.Sprite(mat) : ma
 //   Torreta AA: 2 casulos de 12 = 24 mísseis tipo Stinger (1,52 m) — 17/12: a torre é a unidade com mais mísseis (pedido do Thales)
 //   Lança-mísseis do tanque: 4 tubos (míssil anticarro em tubo, ~1,2 m, ~23 kg)
 // Na realidade o míssil vai até o veículo num carrinho de munição e uma equipe de 2–3 armeiros põe um por um.
-// Da missão 10 em diante (e no Arcade) os mísseis do veículo que o jogador pilota NÃO se regeneram:
+// Da missão 10 em diante (e no Arcade) os mísseis do veículo que o jogador pilota NÃO se regeneram (menos os da torre):
 // só voltam pelas mãos dos operários, com o veículo parado no ponto de serviço (caça: parado na pista).
 const MIS_MAT = { body: new THREE.MeshStandardMaterial({ color: '#c9c7b4', roughness: .55, metalness: .2 }), tip: new THREE.MeshStandardMaterial({ color: '#3b4036', roughness: .45, metalness: .3 }),
   band: new THREE.MeshStandardMaterial({ color: '#d8b21e', roughness: .6 }), rail: new THREE.MeshStandardMaterial({ color: '#2c302b', roughness: .7, metalness: .35 }) };
@@ -10014,8 +10013,10 @@ function rackBuild(v) {
   // ordem de tiro alterna os lados (como os lançadores reais)
   const L = slots.filter((_, i) => i % 2 === 0), Rr = slots.filter((_, i) => i % 2 === 1); v.rack = { R, wi: R.wi, slots: L.flatMap((s, i) => [s, Rr[i]]).filter(Boolean) };
 }
-const realAmmo = () => { const m = G.mission; if (!m || m.moba || NET.on) return false; if (m.arcade || G.cena) return true; const k = /^t(\d+)$/.exec(m.id || ''); return !!k && (+k[1] >= 10 || +k[1] === 1); }; // t1: tutorial de recarga
-const rackLim = (v, i) => !!(v.rack && v.rack.wi === i && v === player && realAmmo() && ARMR.crew.length);
+// window.CH_SEM_RECARGA (index.html da cópia "incoming-contato"): todos os veículos voltam a recuperar mísseis sozinhos, sem operários
+const realAmmo = () => { const m = G.mission; if (window.CH_SEM_RECARGA || !m || m.moba || NET.on) return false; if (m.arcade || G.cena) return true; const k = /^t(\d+)$/.exec(m.id || ''); return !!k && +k[1] >= 10; };
+// 20/12 (pedido do Thales): a TORRE não usa operários: recupera sozinha 1 míssil a cada 2 s (reload da arma); recarga à mão só nos outros veículos
+const rackLim = (v, i) => !!(v.cls !== 'turret' && v.rack && v.rack.wi === i && v === player && realAmmo() && ARMR.crew.length);
 function rackSync(v) { // suportes visíveis = mísseis que o veículo tem (o tiro esvazia do último para o primeiro)
   const S = v.rack.slots, n = Math.floor((v.ammo[v.rack.wi] ?? 0) + 1e-6); let f = 0; for (const s of S) if (s.full) f++;
   for (let j = S.length - 1; j >= 0 && f > n; j--) if (S[j].full && !S[j].res) { S[j].full = false; f--; }
@@ -10109,28 +10110,19 @@ function armHome() {
   const p = b ? b.pos : new THREE.Vector3(0, 0, 0), d = Math.hypot(p.x, p.z) || 1, r = b ? b.radius + 4 : 0;
   return new THREE.Vector3(p.x - p.x / d * r, 0, p.z - p.z / d * r);
 }
-function armClear() { for (const w of ARMR.crew) { scene.remove(w.root); if (w.lift) scene.remove(w.lift); if (w.held) w.held.removeFromParent(); } if (ARMR.cart) scene.remove(ARMR.cart); ARMR.crew = []; ARMR.cart = null; ARMR.job = null; ARMR.msg = ''; }
-// elevador de carga: plataforma com guarda-corpo e mastro que sobe do chão com o operário quando o suporte é alto (torre)
-function mkLift() {
-  const g = new THREE.Group(), mast = new THREE.Group(), top = new THREE.Group(); g.add(mast, top); g.userData = { mast, top };
-  mast.add(box(.34, 1, .34, M.metal, 0, .5, 0)); top.add(box(1.5, .12, 1.5, M.dark, 0, -.06, 0), box(1.5, .1, .05, M.glowO, 0, -.06, .77));
-  for (const a of [-1, 1]) { top.add(box(.05, 1, .05, M.metal, a * .72, .5, -.72), box(.05, 1, .05, M.metal, a * .72, .5, .72), box(.05, .05, 1.5, M.metal, a * .72, 1, 0)); }
-  g.add(box(1.7, .16, 1.7, M.dark, 0, .08, 0)); g.visible = false; return g;
-}
-function liftStep(w) { const L = w.lift; if (!L) return; L.visible = w.y > .5; if (!L.visible) return;
-  L.position.set(w.pos.x, w.pos.y, w.pos.z); L.rotation.y = w.yaw; L.userData.top.position.y = w.y; L.userData.mast.scale.y = Math.max(.1, w.y - .1); }
+function armClear() { for (const w of ARMR.crew) { scene.remove(w.root); if (w.held) w.held.removeFromParent(); } if (ARMR.cart) scene.remove(ARMR.cart); ARMR.crew = []; ARMR.cart = null; ARMR.job = null; ARMR.msg = ''; }
 function armSetup() {
   armClear(); for (const v of vehicles) if (!v.wing && v.team !== 'e') rackBuild(v);
   if (!realAmmo() || !ARMR.tpl) return;
   ARMR.home = armHome();
-  for (let i = 0; i < 3; i++) { const w = operSpawn(); if (!w) break; w.home = ARMR.home.clone().add(new THREE.Vector3((i - 1) * 1.6, 0, 0)); w.pos.copy(w.home); w.pos.y = heightAt(w.pos.x, w.pos.z); w.yaw = Math.atan2(-w.pos.x, -w.pos.z); operPoseFor(w, 'parado', 0); operPlace(w); w.lift = mkLift(); scene.add(w.lift); ARMR.crew.push(w); }
+  for (let i = 0; i < 3; i++) { const w = operSpawn(); if (!w) break; w.home = ARMR.home.clone().add(new THREE.Vector3((i - 1) * 1.6, 0, 0)); w.pos.copy(w.home); w.pos.y = heightAt(w.pos.x, w.pos.z); w.yaw = Math.atan2(-w.pos.x, -w.pos.z); operPoseFor(w, 'parado', 0); operPlace(w); ARMR.crew.push(w); }
   const c = ARMR.cart = mkMunCart(); c.position.copy(ARMR.home).add(new THREE.Vector3(0, 0, 0)); c.position.x += 4; c.position.y = heightAt(c.position.x, c.position.z); scene.add(c);
   cartLoad(c, RACKS.heli, 8); // cheio no início: compila os materiais com o resto da missão
 }
 // ponto de serviço: o veículo parado onde ele é rearmado
 function armParked(v) {
   if (!v || !v.alive || !v.rack) return false;
-  if (v.cls === 'turret') return true;
+  if (v.cls === 'turret') return false;
   if (v.def.plane) return v.onGround && v.spd < 3 && onRunway(v.pos.x, v.pos.z);
   const pad = v.pad || PADS[v.kind]; if (!pad) return false; const d = Math.hypot(v.pos.x - pad[0], v.pos.z - pad[1]);
   return d < (v.cls === 'heli' ? 11 : 9) && (v.cls === 'heli' ? v.pos.y - heliGround(v) < 1.5 && Math.hypot(v.vel.x, v.vel.z) < 2 : Math.abs(v.speed) < 1);
@@ -10147,7 +10139,8 @@ function armStep(dt) {
   for (const v of vehicles) if (v.rack && v.alive) rackSync(v);
   if (!ARMR.crew.length) return;
   const v = player, J = ARMR.job, C = ARMR.cart;
-  const need = v && v.rack && realAmmo() ? v.rack.slots.filter(s => !s.full && !s.res).length : 0;
+  const need = v && v.rack && v.cls !== 'turret' && realAmmo() ? v.rack.slots.filter(s => !s.full && !s.res).length : 0;
+  if (need && !v.recAv && v.alive && v.ammo[v.rack.wi] < 1 && !armParked(v)) { v.recAv = true; radio('Sem mísseis! Pare ' + (v.def.plane ? 'na pista' : v.cls === 'heli' ? 'no heliponto' : 'no pátio') + ' da base: os operários do Arsenal recarregam.'); } // 1 aviso por veículo e missão
   if (!J && need && armParked(v)) ARMR.job = { v, ph: 'ida', R: v.rack.R };
   const job = ARMR.job;
   if (job && (job.v !== player || !armParked(job.v)) && job.ph !== 'volta') { job.ph = 'volta'; for (const w of ARMR.crew) { if (w.slot) { w.slot.res = false; w.slot = null; } if (w.held) { w.held.removeFromParent(); w.held = null; } } }
@@ -10185,7 +10178,7 @@ function armStep(dt) {
           if (walkTo(w, C.position.x + Math.cos(C.rotation.y) * .95 * (w === Cw ? -1 : 1), C.position.z - Math.sin(C.rotation.y) * .95 * (w === Cw ? -1 : 1), 3, dt, 'anda')) { w.st = 'pega'; w.t = 0; w.yaw = Math.atan2(C.position.x - w.pos.x, C.position.z - w.pos.z); } }
         else if (w.st === 'pega') { w.mode = 'pega'; w.t += dt; w.y = -Math.sin(Math.min(1, w.t / .9) * Math.PI) * .25; // agacha um pouco e pega
           if (w.t > .9) { const cm = C.userData.mis.find(m => m.visible); if (cm) cm.visible = false; w.held = mkMisVis(R.len, R.dia); scene.add(w.held); w.st = 'leva'; w.y = 0; } }
-        else if (w.st === 'leva') { slotWorld(s, _aw); const ox = job.out.x, oz = job.out.y, af = tv.cls === 'turret' ? 1.5 : .75, gx = _aw.x + ox * af, gz = _aw.z + oz * af;
+        else if (w.st === 'leva') { slotWorld(s, _aw); const ox = job.out.x, oz = job.out.y, af = .75, gx = _aw.x + ox * af, gz = _aw.z + oz * af;
           const onDeck = R.deck > 0, tx = onDeck ? tv.pos.x - Math.sin(tv.yaw) * .6 + (w === Bw ? .7 : -.7) * Math.cos(tv.yaw) : gx, tz = onDeck ? tv.pos.z - Math.cos(tv.yaw) * .6 - (w === Bw ? .7 : -.7) * Math.sin(tv.yaw) : gz;
           const hs = Math.max(onDeck ? R.deck : 0, _aw.y - Math.max(heightAt(tx, tz), region.water) - 1.45); // suporte alto: sobe no casco/plataforma (escada)
           if (hs > .4) { const dd = Math.hypot(tx - w.pos.x, tz - w.pos.z); w.y = lerp(w.y, dd < 4.5 ? hs : 0, Math.min(1, 4 * dt)); }
@@ -10205,12 +10198,12 @@ function armStep(dt) {
       if (!C.userData.mis.some(m => m.visible) && !ARMR.crew.some(w => w.held) && tv.rack.slots.some(s => !s.full)) job.ph = 'refaz';
     }
   } else { for (const w of ARMR.crew) { if (w.pos.distanceTo(w.home) > .3) walkTo(w, w.home.x, w.home.z, 3, dt, 'anda'); else { w.mode = 'parado'; w.yaw += clamp(angDiff(Math.atan2(-w.pos.x, -w.pos.z), w.yaw), -2 * dt, 2 * dt); } w.y = lerp(w.y, 0, Math.min(1, 4 * dt)); } }
-  for (const w of ARMR.crew) { if (w.mode !== 'ergue') w.reach = null; operPoseFor(w, w.mode || 'parado', w.ph, w.reach); operPlace(w); liftStep(w); }
+  for (const w of ARMR.crew) { if (w.mode !== 'ergue') w.reach = null; operPoseFor(w, w.mode || 'parado', w.ph, w.reach); operPlace(w); }
 }
-// ?cena=recarga&v=heli|tank|gaviao|turret — abre direto na recarga dos mísseis, com câmera de lado (para ver onde cada um entra)
+// ?cena=recarga&v=heli|tank|gaviao — abre direto na recarga dos mísseis, com câmera de lado (para ver onde cada um entra)
 function armCena() {
   const q = new URLSearchParams(location.search); if (q.get('cena') !== 'recarga') return;
-  const vk = q.get('v') || 'heli', base = MISSIONS.find(m => m.id === 't10');
+  const vk = RACKS[q.get('v')] && q.get('v') !== 'turret' ? q.get('v') : 'heli', base = MISSIONS.find(m => m.id === 't10');
   const m = Object.assign({}, base, { id: 't10', waves: [], hints: [], mx: null, objectives: [{ type: 'kill', what: 'dropship', n: 999, label: 'Cena: recarga de mísseis pelos operários' }], preset: 'Meio-dia', heat: 0 });
   G.cena = vk; S.autoQ = false;
   const go = () => { startMission(m); const t0 = performance.now();
@@ -10218,47 +10211,17 @@ function armCena() {
       const ok = $('guideOk'); if (ok) ok.click(); G.paused = false;
       const v = vehicles.find(w => w.kind === vk && !w.wing); if (!v) return; switchTo(v); setTimeout(() => { const ok2 = $('guideOk'); if (ok2) ok2.click(); G.paused = false; }, 400);
       if (v.def.plane) { v.onGround = true; v.spd = 0; v.pitch = 0; v.roll = 0; v.thrT = 0; v.pos.set(RW.x0 + 60, heightAt(RW.x0 + 60, RW.z) + 1.75, RW.z); v.yaw = Math.PI / 2; }
-      else if (v.cls !== 'turret') { const p = v.pad || PADS[v.kind]; v.pos.set(p[0], v.pos.y, p[1]); v.vel.set(0, 0, 0); v.speed = 0; }
+      else { const p = v.pad || PADS[v.kind]; v.pos.set(p[0], v.pos.y, p[1]); v.vel.set(0, 0, 0); v.speed = 0; }
       v.ammo[v.rack.wi] = 0; for (const s of v.rack.slots) s.full = false; };
     setTimeout(wait, 1200); };
   operLoad().then(() => setTimeout(go, 300));
 }
-// 17/12: tutorial de recarga animado (missão 1): o jogo segue rodando; a câmera mostra os operários pondo míssil por míssil na torre
-function tutRecStep(dt) {
-  const m = G.mission, v = player; if (!m || m.id !== 't1' || G.cena || !v || !v.rack) return;
-  if (!ARMR.crew.length) { if (!G.tutWait) { G.tutWait = true; operLoad().then(() => { if (G.mission && G.mission.id === 't1' && !ARMR.crew.length) armSetup(); }); } return; }
-  if (!G.tutRec) { if (G.time < .8) return;
-    G.tutRec = { t: 0, fim: 20 }; v.ammo[v.rack.wi] = 16; rackSync(v);
-    radio('Tutorial de recarga: a torre tem 24 mísseis SAM. Faltam 8: os operários do ARSENAL trazem o carrinho e põem míssil por míssil. Fora da base não há recarga.');
-    let b = $('tutRec'); if (!b) { b = document.createElement('div'); b.id = 'tutRec'; b.style.cssText = 'position:fixed;left:50%;bottom:3%;transform:translateX(-50%);background:rgba(8,14,20,.82);color:#ffd27a;font:600 17px system-ui;padding:10px 18px;border-radius:8px;border:1px solid #ffb84a;z-index:30;text-align:center;pointer-events:none;max-width:46vw'; document.body.appendChild(b); }
-    b.innerHTML = 'RECARGA DE MÍSSEIS<br><span style="font-weight:400;color:#e8eef2;font-size:14px">Os operários do Arsenal trazem o carrinho e encaixam um míssil em cada suporte vazio. Pare na base (helicóptero no heliponto, caça na pista segurando S) e eles vêm sozinhos. · Espaço ou clique: voltar à mira</span>';
-    b.style.display = ''; G.tutSkip = () => { if (G.tutRec) G.tutRec.t = 99; };
-    if (!G.tutEv) { G.tutEv = true; addEventListener('keydown', e => { if (e.code === 'Space' && G.tutSkip) G.tutSkip(); }); addEventListener('mousedown', () => G.tutSkip && G.tutSkip()); } }
-  const T = G.tutRec, jb = ARMR.job; T.t += dt;
-  if (!T.put && jb && jb.spot && jb.out && ARMR.cart) { T.put = true; const C = ARMR.cart, px = jb.spot.x + jb.out.x * 9, pz = jb.spot.z + jb.out.y * 9; // já chegando, pelo lado em que vão trabalhar
-    C.position.set(px, heightAt(px, pz), pz); C.rotation.y = Math.atan2(-jb.out.x, -jb.out.y); ARMR.crew.forEach((w, i) => { w.pos.set(px + jb.out.x * 2.2 + jb.out.y * (i - 1) * 1.5, 0, pz + jb.out.y * 2.2 - jb.out.x * (i - 1) * 1.5); w.pos.y = heightAt(w.pos.x, w.pos.z); }); }
-  if (!T.done && v.ammo[v.rack.wi] >= 19 && T.t < T.fim - 1) T.t = T.fim - 1; // 3 encaixados: mais 1 s e volta à mira
-  if (T.t > T.fim && !T.done) { T.done = true; G.tutSkip = null; const b = $('tutRec'); if (b) b.style.display = 'none'; radio('Os operários terminam a recarga sozinhos. Drones chegando: use o canhão e os mísseis!'); }
-}
-const tutCam = () => !!(G.tutRec && !G.tutRec.done && G.mission && G.mission.id === 't1');
-const _tc = { v: null, s: 1, f: new THREE.Vector3() };
-function armCamTower(v, dt) { // torre alta: acompanha de perto um operário (carrinho → elevador → encaixe), pelo lado sem prédio na frente
-  const C = ARMR.cart, j = ARMR.job, w = ARMR.crew[1] || ARMR.crew[0], jo = j && j.out; let ox = C.position.x - v.pos.x, oz = C.position.z - v.pos.z; const ol = Math.hypot(ox, oz) || 1; ox /= ol; oz /= ol; if (jo) { ox = jo.x; oz = jo.y; }
-  const chave = jo || G.tutRec, novo = _tc.v !== chave || !G.camArm;
-  if (j && j.ph === 'carga' && w) _av.set(w.pos.x, w.pos.y + w.y + 1.3, w.pos.z); else _av.set(C.position.x, C.position.y + 1.2, C.position.z);
-  if (novo) { _tc.v = chave; _tc.f.copy(_av); let best = 1e9; for (const s of [1, -1]) { let n = 0; for (const b of buildings) if (b.alive) for (let k = .2; k <= 1.05; k += .15) if (Math.hypot(b.pos.x - _av.x - (oz * 6 * s + ox * 5) * k, b.pos.z - _av.z - (-ox * 6 * s + oz * 5) * k) < b.radius + 1) { n++; break; } if (n < best) { best = n; _tc.s = s; } } }
-  else _tc.f.lerp(_av, Math.min(1, 3 * dt));
-  const f = _tc.f, cx = f.x + oz * 6 * _tc.s + ox * 5, cz = f.z - ox * 6 * _tc.s + oz * 5;
-  camera.position.set(cx, Math.max(heightAt(cx, cz) + 1.6, f.y + 1.3), cz); G.camArm = true; G.camInit = false; camera.lookAt(f.x, f.y - .5, f.z); return true;
-}
 function armCam(dt) { // câmera da cena: de lado, um pouco acima, olhando o lançador
-  const v = player; if (!(G.cena || tutCam()) || !v || !v.rack) { G.camArm = false; return false; }
-  if (v.cls === 'turret' && ARMR.cart) return armCamTower(v, dt);
+  const v = player; if (!G.cena || !v || !v.rack) { G.camArm = false; return false; }
   const s = v.rack.slots[0]; s.m.getWorldPosition(_aw); const j = ARMR.job; let ox, oz;
   ox = Math.cos(v.yaw); oz = -Math.sin(v.yaw); if (j && j.out && j.out.x * ox + j.out.y * oz < 0) { ox = -ox; oz = -oz; } // lado do carrinho
-  if (v.cls === 'turret' && j && j.out) { ox = j.out.x; oz = j.out.y; } // torreta gira: a câmera fica do lado onde os operários trabalham
-  const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), dist = v.cls === 'turret' ? 15 : v.def.plane ? 13 : v.cls === 'tank' ? 11 : 9;
-  const cx = v.pos.x + ox * dist + fx * 5, cz = v.pos.z + oz * dist + fz * 5, cy = Math.max(heightAt(cx, cz) + 1.7, _aw.y + (v.cls === 'tank' || v.cls === 'turret' ? 2.5 : 1.2));
+  const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), dist = v.def.plane ? 13 : v.cls === 'tank' ? 11 : 9;
+  const cx = v.pos.x + ox * dist + fx * 5, cz = v.pos.z + oz * dist + fz * 5, cy = Math.max(heightAt(cx, cz) + 1.7, _aw.y + (v.cls === 'tank' ? 2.5 : 1.2));
   camera.position.lerp(_av.set(cx, cy, cz), Math.min(1, 2.5 * dt)); camera.lookAt((_aw.x + v.pos.x) / 2, _aw.y - .6, (_aw.z + v.pos.z) / 2); return true;
 }
 function compileAll() {
@@ -10297,6 +10260,7 @@ const GUIDES = {
     ['Mouse', 'A mira fica livre na tela. Leve o cursor até a BORDA (ou um canto, na diagonal) e a torre gira para lá'],
     ['V', 'Muda a visão: interna (padrão da torre), atrás ou afastada'], ['Clique esquerdo', 'Canhão 35 mm. Mais de 6 s de rajada superaquece (2 s esfriando): solte de vez em quando'],
     ['Segurar clique direito', 'Míssil SAM: segure até TRAVADO e solte. Continue segurando: marca todos os inimigos do radar; ao soltar, sai 1 míssil para cada'],
+    ['Mísseis da torre', 'Voltam sozinhos: 1 a cada 2 segundos, até 24'],
     ['Setas', 'Também giram a mira'], ['Z ou roda', 'Zoom'], ['Losango dourado', 'Onde atirar num alvo em movimento'],
     ['Dica', 'Inimigo colado num prédio: espere ele sair, senão o tiro acerta a base']] },
   aadrone: { t: 'Torre Antidrone Guará', s: 'Torre de 2026 feita para enxames: canhão de estilhaço e mini-interceptores que perseguem drones.', rows: [
@@ -10487,7 +10451,7 @@ function updateMission(dt) {
 }
 function missionStep(dt) {
   const m = G.mission;
-  G.time += dt; try { ddaStep(dt); } catch (err) { G.dda = 1; } try { salvoRun(dt); } catch (err) { G.salvos = null; console.error('[salva]', err); } enemyCommander(dt); updateResources(dt); try { armStep(dt); tutRecStep(dt); } catch (err) { console.error('[armeiros]', err); } if (m.moba) { updateLaneWaves(dt); updateDiplomacy(dt); }
+  G.time += dt; try { ddaStep(dt); } catch (err) { G.dda = 1; } try { salvoRun(dt); } catch (err) { G.salvos = null; console.error('[salva]', err); } enemyCommander(dt); updateResources(dt); try { armStep(dt); } catch (err) { console.error('[armeiros]', err); } if (m.moba) { updateLaneWaves(dt); updateDiplomacy(dt); }
   // ondas
   if (m.arcade) {
     waveDelay += dt; // onda nova a cada 45 s mesmo com inimigos vivos (ou antes, se limpar o céu)
