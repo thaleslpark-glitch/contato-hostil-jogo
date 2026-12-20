@@ -22,6 +22,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;color:var(--hud);
 .hidden{display:none!important}
 button{font:inherit;color:inherit;cursor:pointer}
 #loading{position:fixed;inset:0;display:grid;place-items:center;background:#020605;font-size:20px;z-index:50}
+#ldCx{width:min(460px,86vw);text-align:center}#ldBar{height:6px;background:#12312c;border-radius:3px;overflow:hidden}#ldBar i{display:block;height:100%;width:4%;background:#6fe3b0;transition:width .2s}#ldDica{font-size:15px;opacity:.8}
 .screen{position:fixed;inset:0;z-index:20;display:flex;pointer-events:none}
 .col{pointer-events:auto;width:min(460px,100%);height:100%;overflow:auto;padding:clamp(20px,4vh,48px) clamp(18px,3vw,40px);background:linear-gradient(90deg,rgba(2,8,7,.92) 0%,rgba(2,8,7,.82) 70%,rgba(2,8,7,0) 100%)}
 .col.wide{width:min(720px,100%)}
@@ -44,6 +45,7 @@ h3{font-size:18px;margin:22px 0 8px;color:var(--gold);font-weight:600}
 .foot{margin-top:28px;font-size:13px;opacity:.65}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row .btn{flex:1 1 140px;width:auto}
 .mis{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.btn.cont,.mis.prox{border-color:var(--gold);box-shadow:inset 4px 0 0 var(--gold)}
 .mis .st{font-size:13px;font-weight:400;white-space:nowrap}
 .st.ok{color:var(--hud2)}.st.lock{color:#889}
 .region{border-left:3px solid var(--gold);padding-left:12px;margin-top:18px}
@@ -74,6 +76,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 #objList li.done{color:var(--hud2);text-decoration:line-through;opacity:.8}
 #objList li.bad{color:var(--warn)}
 #radar{position:absolute;right:16px;top:42px;width:180px;height:180px;border-radius:50%;border:1px solid var(--line);background:rgba(2,14,10,.6)}
+#abate{position:fixed;left:50%;top:27%;transform:translate(-50%,12px);opacity:0;transition:opacity .18s,transform .18s;text-align:center;pointer-events:none;z-index:6;color:var(--gold);text-shadow:0 2px 6px #000}#abate b{display:block;font-size:24px;letter-spacing:1px}#abate span{font-size:15px;color:#eafff4}#abate.on{opacity:1;transform:translate(-50%,0)}#abate.um b{font-size:40px}
 #cross{position:absolute;left:50%;top:50%;width:46px;height:46px;transform:translate(-50%,-50%)}
 #cross i{position:absolute;background:var(--hud);box-shadow:0 0 4px #000}
 #cross i:nth-child(1){left:22px;top:0;width:2px;height:14px}#cross i:nth-child(2){left:22px;bottom:0;width:2px;height:14px}
@@ -151,7 +154,23 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js","three/addons/":"./lib/addons/"}}</script>
 </head>
 <body>
-<div id="loading">Carregando motor 3D…</div>
+<div id="loading" role="status"><div id="ldCx"><p id="ldTxt">Carregando o jogo…</p><div id="ldBar"><i></i></div><p id="ldDica"></p></div></div>
+<script>
+// carregamento: barra pelos arquivos que já chegaram, uma dica de controle e aviso claro quando algo falha
+(() => {
+  const D = document, $ = i => D.getElementById(i), T = performance.now(), total = 19; let fim = false;
+  const dicas = ['O mouse mira e o clique esquerdo atira.', 'Segure o clique direito até travar no alvo e solte para lançar o míssil.', 'F troca de veículo. H mostra o guia do veículo.', 'Alt+Enter deixa o jogo em tela cheia.'];
+  $('ldDica').textContent = 'Dica: ' + dicas[Math.floor(Math.random() * dicas.length)];
+  const falha = (txt) => { if (fim) return; fim = true; clearInterval(t); $('ldBar').style.display = 'none'; $('ldTxt').textContent = txt; $('ldDica').textContent = '';
+    const b = D.createElement('button'); b.className = 'btn go'; b.textContent = 'Tentar de novo'; b.onclick = () => location.reload(); $('ldCx').appendChild(b); };
+  const t = setInterval(() => { const n = performance.getEntriesByType('resource').filter(e => /\.js(\?|$)/.test(e.name)).length; // o navegador só lista o arquivo depois que ele chega
+    $('ldBar').firstChild.style.width = Math.min(95, Math.round(n / total * 95)) + '%'; if (n >= total) $('ldTxt').textContent = 'Montando a base…';
+    if (performance.now() - T > 45000) $('ldDica').textContent = 'Está demorando mais que o normal. Fechar outras abas e programas ajuda.'; }, 200);
+  window.CH_PRONTO = () => { fim = true; clearInterval(t); };
+  addEventListener('error', e => { if (e.target && e.target.tagName === 'SCRIPT') falha('Um arquivo do jogo não carregou. Confira a internet e tente de novo.'); else if (e.error || e.message) falha('O jogo não conseguiu abrir neste navegador (' + String(e.message).slice(0, 120) + ').'); }, true);
+  const c = D.createElement('canvas'), gl = c.getContext('webgl2'); if (!gl) falha('Este navegador está sem aceleração 3D (WebGL 2). Ative a aceleração de hardware nas configurações ou use o Chrome ou o Edge atualizado.'); else { const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); }
+})();
+</script>
 <canvas id="game"></canvas>
 
 <div id="hud" class="hidden">
@@ -180,6 +199,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
 <section id="sMenu" class="screen"><div id="menuAi" style="position:absolute;right:14px;bottom:10px;font-size:11px;color:#9fe;opacity:.7;letter-spacing:.5px;pointer-events:none"></div><div class="col">
   <h1>CONTATO HOSTIL</h1>
   <p class="tag">A frota Ossari chegou à Terra. Assuma a torreta, o tanque e o helicóptero e segure a linha.</p>
+  <button class="btn cont" id="btnCont">Começar<small>Missão 1</small></button>
   <button class="btn" data-go="sCampaign">Campanha<small>Regiões em sequência, uma missão por vez</small></button>
   <button class="btn" data-go="sArcade">Arcade<small>Ondas infinitas, escolha o veículo</small></button>
   <button class="btn" data-go="sMoba" id="btnMobas">MOBA<small>5 tipos: 3 contra 3, 2 contra 2, Fortaleza, 3 bases e Alianças</small></button>
@@ -187,7 +207,7 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" data-act="gfx">Editor de gráficos e iluminação<small>Sombras, cor da luz base, céu, neblina, brilho</small></button>
   <button class="btn" data-go="sHelp">Controles</button>
   <button class="btn" data-act="ctrl" id="btnCtrl">Modo de controle: Fácil<small>Clique para alternar entre Fácil e Clássico</small></button>
-  <p class="foot"><b>Alt+Enter</b>: tela cheia (vale em qualquer tela). Protótipo 0.1. Jogo original inspirado nos shooters 3D de ação do fim dos anos 90.</p>
+  <p class="foot"><b>Alt+Enter</b>: tela cheia (vale em qualquer tela). <span id="menuProg"></span>. Jogo original inspirado nos shooters 3D de ação do fim dos anos 90.</p>
 </div></section>
 
 <section id="sMoba" class="screen hidden"><div class="col">
@@ -325,6 +345,6 @@ table.keys td:first-child{color:var(--gold);white-space:nowrap;width:40%}
   <button class="btn" id="btnHelpBack">Voltar</button>
 </div></section>
 
-<script type="module" src="./main.js?v=20261220b"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
+<script type="module" src="./main.js?v=20261220c"></script><!-- ?v= muda a cada publicação: index.html e main.js chegam sempre juntos -->
 </body>
 </html>
