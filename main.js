@@ -2371,7 +2371,7 @@ function lwTower(team, P, s, side) {
   const L = {}; lwAt(P, s, L);
   const x = L.px - L.tz * side * 12, z = L.pz + L.tx * side * 12, T = LW_TOWER;
   envQuery(x, z, T.r + 3, o => { if (!o.cargo) destroyEnv(o, _lwa.set(x, 0, z)); });
-  const b = addBuilding('Torre' + (P.nome ? ' ' + P.nome : ''), x, z, team === 'A' ? T.hp : T.hpB, T.r, T.h, () => mkLaneTower(team), { team, y: heightAt(x, z) - .3, res: 1.3 });
+  const b = addBuilding('Torre' + (P.nome ? ' ' + P.nome : ''), x, z, (team === 'A' ? T.hp : T.hpB) * MOBA_R.torre, T.r, T.h, () => mkLaneTower(team), { team, y: heightAt(x, z) - .3, res: 1.3 });
   b.lane = true; b.tw = { P, s, d: team === (P.ta || 'A') ? s : P.len - s, ext: team === (P.ta || 'A') ? s > 40 : P.len - s > 40, cd: rand(.3, 1.2), tT: 0, tgt: null, yaw: Math.atan2(L.tx, L.tz) + (team === (P.ta || 'A') ? 0 : Math.PI) }; // olha pela pista, para o lado inimigo
   smallStar(b.mesh.userData.lamp, TEAM.hex[team] || '#5fe8ff', 2.4, 10, () => (b.alive ? 1 : 0), 0);
   LW.towers.push(b); return b;
@@ -2673,7 +2673,10 @@ function updateLaneWaves(dt) {
 // fortes do chão e do ar). PILOTOS: robôs que jogam como jogadores (escolhem pista, andam atrás da onda, recuam para consertar,
 // perseguem veículo ferido). FÁBRICA: cada base repõe um veículo destruído por vez; com o Hangar no chão, demora o dobro.
 // Ninguém ganha bônus escondido: time com jogador parado luta com um a menos e perde por isso.
-const MOBA_FIM = .25, fimBase = () => LANE.dip ? .03 : MOBA_FIM; // base abaixo disso = derrota daquela equipe
+// 21/12, pedido do Thales ("facilitar o MOBA para que termine bem mais rápido"; "os mísseis devem atacar de muito longe"; helicóptero alto não matava o tanque).
+// Antes: torre 1, queda .08, fim .25, missilChao 1, trava 1100, alcance 2000. Só vale no MOBA (missões e campanha não mudam).
+const MOBA_R = { torre: .65, queda: .15, fim: .45, missilChao: 2, trava: 2200, alcance: 3000 };
+const MOBA_FIM = .25, fimBase = () => LANE.dip ? .03 : MOBA_R.fim; // base abaixo disso = derrota daquela equipe
 const PIL_CFG = { rec: .15, atras: 10, junto: .76, caca: .48, livre: .39, fica: .27 }; // recuo, distância atrás da onda, gosto por andar junto, caçar ferido, procurar pista sem defensor, insistir na pista (valores do treino: tests/treino-moba.mjs)
 const PIL_NOME = { A: ['Arara', 'Jacaré', 'Boto'], B: ['Garra', 'Cinza', 'Vespa'], C: ['Facão', 'Corvo', 'Trovão'] }, PIL_VEIC = ['pt', 'ph', 'pb'];
 const PIL = { list: [], cfg: {} }, FAB = { prog: {}, emerg: false, last: '' };
@@ -2703,10 +2706,10 @@ function mobaGanha(n) { if (!n || !G.res) return; G.res.minerio = Math.min(resCa
 function mobaPaga(u, src, quem) { const n = mobaOuro(u.lane); if (!n || !LW.on) return; if (src === 'net' && NET.host) Rede.manda({ k: 'ou', n }, false, quem); else if (src !== 'lane' && src !== 'net' && hostile('A', u.lane.team)) mobaGanha(n); }
 function mobaTorreCaiu(b) {
   const t = tmB(b), P = b.tw.P; b.tw.caiu = true; if (LANE.dip) return;
-  for (const q of buildings) if (q.alive && !q.civil && !q.lane && tmB(q) === t) { const s0 = G.curSrc, o0 = G.curOwner; G.curSrc = 'lane'; G.curOwner = 'e'; try { damageBuilding(q, q.maxHp * .08, V3(q.pos.x + rand(-1, 1) * q.radius, q.pos.y + q.height * .6, q.pos.z + rand(-1, 1) * q.radius), true); } finally { G.curSrc = s0; G.curOwner = o0; } }
+  for (const q of buildings) if (q.alive && !q.civil && !q.lane && tmB(q) === t) { const s0 = G.curSrc, o0 = G.curOwner; G.curSrc = 'lane'; G.curOwner = 'e'; try { damageBuilding(q, q.maxHp * MOBA_R.queda, V3(q.pos.x + rand(-1, 1) * q.radius, q.pos.y + q.height * .6, q.pos.z + rand(-1, 1) * q.radius), true); } finally { G.curSrc = s0; G.curOwner = o0; } }
   for (const R of LANE.hub ? laneDe(t) : [P]) for (const u of [R.ta, R.tb]) if (u !== t) LW.buf.push({ P: R, team: u, n: 8 });
-  if (t !== 'A') { if (b.byP) mobaGanha(150); radio('Torre ' + P.nome + ' inimiga no chão! A base deles perdeu 8% e as próximas 8 ondas nossas por ali saem reforçadas.' + (b.byP ? ' +150 de minério.' : '')); sfx('power', .7); }
-  else { radio('Perdemos a torre ' + P.nome + '! Nossa base perdeu 8% e as ondas inimigas ali vêm reforçadas.'); sfx('alarm', .5); }
+  if (t !== 'A') { if (b.byP) mobaGanha(150); radio('Torre ' + P.nome + ' inimiga no chão! A base deles perdeu ' + Math.round(MOBA_R.queda * 100) + '% e as próximas 8 ondas nossas por ali saem reforçadas.' + (b.byP ? ' +150 de minério.' : '')); sfx('power', .7); }
+  else { radio('Perdemos a torre ' + P.nome + '! Nossa base perdeu ' + Math.round(MOBA_R.queda * 100) + '% e as ondas inimigas ali vêm reforçadas.'); sfx('alarm', .5); }
 }
 // fase final: a cada onda toda base perde um pouco, mais ainda quem já perdeu torres. Igual para todos: a partida sempre acaba
 const lwFinalK = () => Math.min(5, 1.5 + (LW.n - LW_FINAL) * .25);
@@ -2727,7 +2730,7 @@ function pilPensa(p) {
   for (const t of ['A', 'B', 'C', 'D']) if (hostile(p.team, t)) for (const o of heroisDe(t)) foes.push(o);
   if (p.modo === 'recuar' ? f < .92 : f < C.rec) { p.modo = 'recuar'; return; } p.modo = 'ir';
   let best = null, bv = -1e9, atual = 0;
-  for (const P of Ps) { const outro = P.ta === p.team ? P.tb : P.ta; if (outro !== 'A' ? !baseOf(outro) || teamIntegrity(outro) < MOBA_FIM : baseIntegrity() < MOBA_FIM) continue; let sc = 0, nossa = 0, deles = P.len;
+  for (const P of Ps) { const outro = P.ta === p.team ? P.tb : P.ta; if (outro !== 'A' ? !baseOf(outro) || teamIntegrity(outro) < MOBA_R.fim : baseIntegrity() < MOBA_R.fim) continue; let sc = 0, nossa = 0, deles = P.len;
     for (const o of [...LW.allies, ...enemies]) { if (!o.alive || o.dying || !o.lane || o.lane.path !== P || o.lane.pil) continue; const d = lwD(P, p.team, o.lane.s); if (o.lane.team === p.team) nossa = Math.max(nossa, d); else if (hostile(p.team, o.lane.team)) deles = Math.min(deles, d); }
     sc += (nossa / P.len) * .8 + Math.max(0, 1 - deles / (P.len * .4)) * 1.4;                       // onda nossa avançada ou deles chegando perto
     for (const b of LW.towers) if (b.alive && twNa(P, b)) sc += (1 - b.hp / b.maxHp) * (tmB(b) === p.team ? .7 : .9); else if (!b.alive && twNa(P, b) && tmB(b) === outro) sc += .35;
@@ -4094,7 +4097,8 @@ function templates() {
 }
 templates();
 const enemies = [];
-const MISSILE_RANGE = 2000, RADAR_RANGE = 2000, LOCK_RANGE = 1100; // mísseis perseguidores e radar: 2 km; travar míssil: até 1,1 km
+const MISSILE_RANGE = 2000, RADAR_RANGE = 2000, LOCK_RANGE = 1100;
+const mslR = () => G.mission && G.mission.moba ? MOBA_R.alcance : MISSILE_RANGE, lockR = () => G.mission && G.mission.moba ? MOBA_R.trava : LOCK_RANGE; // MOBA: mísseis de longe (21/12) // mísseis perseguidores e radar: 2 km; travar míssil: até 1,1 km
 // míssil de chão (Jaguar, Sucuri): sai reto pela mira até 400 m com linha livre; sobe (15° a 400 m → 37° a 900 m) se o alvo estiver longe ou atrás de morro
 const MSL_PERTO = 400, MSL_LIVRE = .6, MSL_MAX = 60 * DEG, MSL_LONGE0 = 15 * DEG, MSL_LONGE1 = Math.atan(.75), MSL_BASE = Math.atan(.9);
 const mslFolga = d => clamp(3 + d * .06, 3, 12); // folga sobre a crista: 3 m junto da boca, 12 m a partir de 150 m
@@ -4716,12 +4720,14 @@ function damageEnemy(e, dmg, src) {
     let esc = 0; for (const o of enemies) if (o.alive && !o.dying && (o.kind === 'fighter' || o.kind === 'bomber')) esc++;
     if (esc && !(NC.on && G.mission.coop.baterias)) { dmg *= .15; if (G.time - (G.shieldMsg || -99) > 20) { G.shieldMsg = G.time; radio('A matriz está com escudo! Derrube a escolta (' + esc + ' aeronaves) para desligá-lo.'); } }
   }
+  if (G.curAT && G.curKind === 'missile' && G.curOwner === 'p' && G.mission && G.mission.moba && e.def && !e.def.air) dmg *= MOBA_R.missilChao; // MOBA: Hellfire do helicóptero é antitanque (21/12)
   // o apoio enfraquece a matriz/chefe, mas não a derruba: até 30% da vida; o resto é com o jogador
   if ((e.kind === 'dropship' || e.boss) && G.curSrc === 'sup' && player && player.alive) {
     const fl = e.maxHp * BOSS_FLOOR; if (e.hp - dmg < fl) { dmg = Math.max(0, e.hp - fl);
       if (!G.bossFloorMsg) { G.bossFloorMsg = true; radio('O apoio deixou a matriz em ' + Math.round(BOSS_FLOOR * 100) + '%. O golpe final é seu!'); } }
     if (dmg <= 0) return;
   }
+  if (G.dbgMat && (e.kind === 'dropship' || e.boss)) G.dbgMat.push([Math.round(G.time), G.curSrc || 'jogador', G.curKind || '-', G.curSrcV || '-', Math.round(dmg), Math.round(e.hp / e.maxHp * 100)]); // depuração X88 (só com G.dbgMat ligado)
   if (G.curKind === 'bullet') e.gunT = G.time; // ferido por metralhadora: não solta isca
   e.lastSrc = G.curSrc; e.lastSrcV = G.curSrcV; e.lastTeam = G.curSrc === 'lane' ? G.curTeam : 'A'; if (TEAM.on) dipHit(e.lastTeam, tmE(e), dmg, G.curSrc === 'lane'); if (G.curSrc === 'sup' && G.ai && G.ai[G.curSrcV] && !e.hitBy?.[G.curSrcV + G.time.toFixed(1)]) G.ai[G.curSrcV].hits++; e.hp -= dmg; if (G.curSrc !== 'sup' && G.curSrc !== 'lane' && G.curSrc !== 'net') { G.hits++; if (player && !G.bot) { const vs = vstat(player.kind); vs.hits++; vs.engSum += e.pos.distanceTo(player.pos); vs.engN++; } }
   if (G.curSrc !== 'lane' && G.curSrc !== 'net') hitMarker();
@@ -4887,7 +4893,7 @@ function laneProjHit(p) { // MOBA de alianças: tiro de unidade/torre da pista a
 function updateProjectiles(dt) {
   for (let i = projectiles.length - 1; i >= 0; i--) {
     const p = projectiles[i]; NET.ghost = !!p.ghost;
-    p.prev.copy(p.pos); p.age += dt; p.life -= dt; G.curSrc = p.src || null; G.curSrcV = p.srcV || null; G.curOwner = p.owner; G.curTeam = p.team || null; G.curKind = p.kind; tierBurst(p);
+    p.prev.copy(p.pos); p.age += dt; p.life -= dt; G.curSrc = p.src || null; G.curSrcV = p.srcV || null; G.curOwner = p.owner; G.curTeam = p.team || null; G.curKind = p.kind; G.curAT = p.at || 0; tierBurst(p);
     if (p.gravity) p.vel.y -= 9.8 * p.gravity * dt;
     if (p.gseek) { const T = p.gseek; if (!T.alive || T.dying) p.gseek = null; else {
       const sp = p.vel.length(); _ga.copy(p.vel).divideScalar(sp); centerOf(T, _gb); if (T.vel) _gb.addScaledVector(T.vel, Math.min(1, _gb.distanceTo(p.pos) / sp));
@@ -4898,7 +4904,7 @@ function updateProjectiles(dt) {
       if (p.owner === 'p' && p.target && !p.fl && p.target.alive && !p.target.dying && p.target.def && p.pos.distanceTo(p.target.pos) < 130) { p.fl = true; flareTry(p, p.target); } // iscas: uma tentativa por míssil
       if (p.owner === 'p' && !p.reto && !p.decoy && (!p.target || !p.target.alive || p.target.dying)) {
         p.seekT = (p.seekT || 0) - dt;
-        if (p.seekT <= 0) { p.seekT = .15; p.target = acquireMissileTarget(p.pos, _c.copy(p.vel).normalize(), (p.orb ? 130 : p.aimPt ? 20 : 70) * DEG, MISSILE_RANGE); if (p.direct && p.target && p.target.pos.distanceTo(p.pos) > MSL_PERTO) p.direct = false; } // com ponto mirado (chão, torre): só desvia para inimigo quase na frente
+        if (p.seekT <= 0) { p.seekT = .15; p.target = acquireMissileTarget(p.pos, _c.copy(p.vel).normalize(), (p.orb ? 130 : p.aimPt ? 20 : 70) * DEG, mslR()); if (p.direct && p.target && p.target.pos.distanceTo(p.pos) > MSL_PERTO) p.direct = false; } // com ponto mirado (chão, torre): só desvia para inimigo quase na frente
       }
       const T = p.target && p.target.alive && !p.target.dying ? p.target : null;
       if ((T || p.aimPt) && p.age > (p.boost || .12)) {
@@ -4976,7 +4982,7 @@ function updateProjectiles(dt) {
       removeProjectile(p, i);
     } else if (p.mesh.material === PMAT.missile) { }
   }
-  G.curSrc = null; G.curOwner = null; G.curTeam = null; NET.ghost = false; tierBurst(null);
+  G.curSrc = null; G.curSrcV = null; G.curKind = null; G.curOwner = null; G.curTeam = null; G.curAT = 0; NET.ghost = false; tierBurst(null);
 }
 // direção para onde o impacto "espirra": no chão, a normal do relevo somada ao ricochete do tiro; num alvo, de volta para quem atirou e para cima
 function impactDir(p, at, ground) {
@@ -5628,7 +5634,7 @@ function collapseBuilding(b, from) {
 function damageBuilding(b, d, from, raw) {
   if (d <= 0 || NET.ghost) return; if (b.lane && !NET.apply) mobHit(b, d);
   if (NET.guest && !NET.apply) { if (b.alive) { const f = from || b.pos; netEv('b', buildings.indexOf(b), Math.round(d * 10) / 10, Math.round(f.x), Math.round(f.y), Math.round(f.z), raw ? 1 : 0); } else knockWalls(b, from || b.pos, d); return; }
-  if (!raw) d /= Math.sqrt(b.res || 1); if (!raw && LW.on && !LANE.dip && LW.n >= LW_FINAL && b.alive) d *= lwFinalK(); // fase final do MOBA: só tiros; a queda de torre continua valendo 8%
+  if (!raw) d /= Math.sqrt(b.res || 1); if (!raw && LW.on && !LANE.dip && LW.n >= LW_FINAL && b.alive) d *= lwFinalK(); // fase final do MOBA: só tiros; a queda de torre continua valendo MOBA_R.queda
   if (!b.alive) { knockWalls(b, from || b.pos, d); return; }
   if (TEAM.on && b.team) dipHit(G.curSrc === 'lane' || G.curOwner === 'e' ? G.curTeam : 'A', tmB(b), d, G.curSrc === 'lane'); // MOBA de alianças: quem bate na base perde a simpatia do dono
   if (!b.civil && tmB(b) === 'A' && (G.curSrc === 'sup' || /_ia_batendo$/.test(G.dmgTag || ''))) d *= .15; // aliados com IA: quase não ferem a própria base
@@ -7738,13 +7744,15 @@ function burnSpot(at, r = 3, dur = 8) {
     }, end() {} });
 }
 function ignite(at, owner, dps, dur = 6, r = 7) {
-  const P = at.clone(); P.y = Math.max(heightAt(P.x, P.z), region.water); let acc = 0;
+  const P = at.clone(); P.y = Math.max(heightAt(P.x, P.z), region.water); let acc = 0; const fSrc = G.curSrc || null, fSrcV = G.curSrcV || null; // 22/12 (X88): o fogo lembra quem acendeu
   fx.push({ t: 0, dur, update(k, dt) {
       const life = 1 - k;
       if (Math.random() < .8) FIRE.spawn(P.x + rand(-r * .4, r * .4), P.y + .3, P.z + rand(-r * .4, r * .4), rand(-.5, .5), rand(2, 5), rand(-.5, .5), rand(.4, .8), rand(1.5, 3) * life + .5, .3, 4.5, 1.8, .4, 1.2, .25, .05, .9, .5, -3);
       if (Math.random() < .25) SMOKE.spawn(P.x + rand(-2, 2), P.y + 2, P.z + rand(-2, 2), rand(-.5, .5), rand(2, 3), rand(-.5, .5), rand(2, 3.5), 2, 7, .12, .11, .1, .3, .29, .28, .5, .4, -1);
       acc += dt || 0; if (acc < .25) return; const q = acc * dps; acc = 0;
-      if (owner === 'p') { for (const e of enemies.slice()) if (e.alive && !e.dying && e.hostile && e.pos.distanceTo(P) < r + e.radius) damageEnemy(e, q); }
+      if (owner === 'p') { const s0 = G.curSrc, v0 = G.curSrcV, k0 = G.curKind; G.curSrc = fSrc; G.curSrcV = fSrcV; G.curKind = 'fire';
+        for (const e of enemies.slice()) if (e.alive && !e.dying && e.hostile && e.pos.distanceTo(P) < r + e.radius && (!e.def.air || e.pos.y - P.y < 8)) damageEnemy(e, q); // aeronave alta (matriz, raio 26) não queima no fogo do chão
+        G.curSrc = s0; G.curSrcV = v0; G.curKind = k0; }
       else { G.dmgTag = 'fogo_raio';
         for (const b of buildings) if (b.alive && Math.hypot(b.pos.x - P.x, b.pos.z - P.z) < r + b.radius && P.y < bY(b) + b.height + 2) damageBuilding(b, q, P);
         G.dmgTag = null; for (const v of vehicles) if (v.alive && v.pos.distanceTo(P) < r + v.radius) hurtVehicle(v, q); }
@@ -8961,7 +8969,7 @@ function tierWhy(R) {
 function tierFinish(m, win) {
   const box = $('resTier'); if (box) box.style.display = 'none';
   if (!win || m.arcade || m.sandbox || !G.tier) return null;
-  const R = tierCalc(m), Y = tierWhy(R);
+  const R = tierCalc(m), Y = tierWhy(R); if (G.porTempo && R.tier !== 'B') { R.tier = 'B'; Y.why = 'o tempo acabou antes do objetivo. ' + Y.why; }
   prog.tier ||= {}; const old = prog.tier[m.id];
   const best = !old || TIER_RANK[R.tier] > TIER_RANK[old.t] || (R.tier === old.t && R.score > old.s);
   if (best) { prog.tier[m.id] = { t: R.tier, s: R.score, d: R.dn }; store.set('ch_prog', prog); }
@@ -9478,8 +9486,8 @@ function fire(v, wi) {
     if (ab) { mAim = camera.position.clone().addScaledVector(G.camDir, ab.t + .5); mB = ab.b; }
     mTarget = lock || (ab ? null : G.sel && G.sel.alive && !G.sel.dying ? G.sel : null); // trava > prédio na mira > quadrado branco
     // perseguidor: sem trava, pega o inimigo mais alinhado com a mira (cone de 60°); se não houver, procura em voo
-    if (!mTarget && !ab) mTarget = acquireMissileTarget(from, _e.copy(G.aimPoint).sub(from).normalize(), 60 * DEG, MISSILE_RANGE);
-    if (!mTarget && !ab) mTarget = acquireMissileTarget(from, dir, (w.orb ? 115 : 60) * DEG, MISSILE_RANGE); // bola de energia procura num leque bem maior
+    if (!mTarget && !ab) mTarget = acquireMissileTarget(from, _e.copy(G.aimPoint).sub(from).normalize(), 60 * DEG, mslR());
+    if (!mTarget && !ab) mTarget = acquireMissileTarget(from, dir, (w.orb ? 115 : 60) * DEG, mslR()); // bola de energia procura num leque bem maior
     if (gl) {
       const gh = heightAt(from.x, from.z); if (from.y < gh + .8) from.y = gh + .8; // boca enterrada na ladeira
       let ap = mAim || G.aimPoint;
@@ -9501,10 +9509,10 @@ function fire(v, wi) {
     const f2 = muzzleWorld(v, wi), d2 = dir.clone(); d2.applyAxisAngle(V3(0, 1, 0), (k - (w.volley - 1) / 2) * 3.2 * DEG); d2.y += (k % 2 ? .02 : -.01);
     spawnProjectile({ pos: f2, vel: d2.normalize().multiplyScalar(w.speed).add(v.vel), owner: 'p', kind: w.kind, dmg: w.dmg, splash: w.splash || 0, life: 7, gravity: 1, maxSpeed: w.speed, ice: true });
   }
-  const p = spawnProjectile({ pos: from, vel, owner: 'p', kind: w.kind, dmg: w.kind === 'missile' && !w.reto ? w.dmg * mslK() : w.dmg, splash: w.splash || 0, life: w.kind === 'bullet' ? 2.2 : w.kind === 'missile' ? 2.5 + MISSILE_RANGE / w.speed : 7, gravity: w.kind === 'shell' ? 1 : 0, maxSpeed: w.speed, orb: !!w.orb });
+  const p = spawnProjectile({ pos: from, vel, owner: 'p', kind: w.kind, dmg: w.kind === 'missile' && !w.reto ? w.dmg * mslK() : w.dmg, splash: w.splash || 0, life: w.kind === 'bullet' ? 2.2 : w.kind === 'missile' ? 2.5 + mslR() / w.speed : 7, gravity: w.kind === 'shell' ? 1 : 0, maxSpeed: w.speed, orb: !!w.orb });
   if (gTarget && !w.reto) p.gseek = gTarget; if (w.reto) p.reto = true;
   if (!G.bot && (w.kind === 'bullet' || w.kind === 'shell')) { p.burst = tierSlice(v, wi, w); p.pl = true; } // nota: rajadas
-  if (w.kind === 'missile') { p.target = mTarget; if (v.cls === 'tank') p.boost = w.orb ? .12 : mDirect ? .15 : .5; else if (v.cls === 'turret') p.boost = .45; p.direct = mDirect; if (mAim && !mTarget) { p.aimPt = mAim; p.aimB = mB; } if (w.fromBarrel) p.turn = 3.2; if (w.seek) p.turn = w.turn || 3.8; if (w.turn) p.small = true; if (w.orb) sfx('power', .5, v.pos); else sfx('missile', w.turn ? .45 : .8); if (!G.bot && mTarget) styleAdd(v.cls, 'msl', mTarget.pos.distanceTo(v.pos)); }
+  if (w.kind === 'missile') { if (v.cls === 'heli') p.at = 1; /* Hellfire: antitanque */ p.target = mTarget; if (v.cls === 'tank') p.boost = w.orb ? .12 : mDirect ? .15 : .5; else if (v.cls === 'turret') p.boost = .45; p.direct = mDirect; if (mAim && !mTarget) { p.aimPt = mAim; p.aimB = mB; } if (w.fromBarrel) p.turn = 3.2; if (w.seek) p.turn = w.turn || 3.8; if (w.turn) p.small = true; if (w.orb) sfx('power', .5, v.pos); else sfx('missile', w.turn ? .45 : .8); if (!G.bot && mTarget) styleAdd(v.cls, 'msl', mTarget.pos.distanceTo(v.pos)); }
   else if (w.kind === 'shell') { sfx('cannon', 1); G.shake += .5; }
   if (w.kind === 'missile' && v.cls === 'tank') G.shake += .35;
   else sfx('gun', .55);
@@ -9589,7 +9597,7 @@ function computeAim(dt) {
   let cand = null, la = cone * (G.holding ? 1 : 2);
   for (const e of enemies) {
     if (!e.alive || e.dying || !e.hostile) continue;
-    _b.copy(e.pos).sub(camera.position); const d = _b.length(); if (d > LOCK_RANGE) continue;
+    _b.copy(e.pos).sub(camera.position); const d = _b.length(); if (d > lockR()) continue;
     const ang = _b.normalize().angleTo(_a);
     if (ang < la) { la = ang; cand = e; }
   }
@@ -9784,7 +9792,8 @@ const MISSIONS = [
     mx: { res: { n: 4, dmin: 380, dmax: 520, kinds: ['energia', 'combustivel', 'municao', 'minerio'], reforcado: true, anel: 38 }, escort: { n: 2, need: 1, dmin: 420, dmax: 560 } }, // 17/12: transporte e escolta, mais fácil
     brief: 'Um depósito avançado guarda 4 contêineres reforçados, um de cada recurso (energia, combustível, munição e minério), a uns 450 m da base: siga a seta azul, pegue com o raio abdutor e traga ao anel verde. Ao mesmo tempo, 2 caminhões saem do posto avançado pela estrada: fique por perto e limpe o caminho para pelo menos um chegar. Tudo o que você trouxer fica guardado para as próximas missões.',
     objectives: [{ type: 'cargo', what: 'conteiner', n: 3, label: 'Traga 3 dos 4 contêineres de recursos ao anel verde' }, { type: 'escort', n: 1, label: 'Escolte 1 de 2 caminhões até a base' }, { type: 'protect', min: .3, label: 'Mantenha a base acima de 30%' }],
-    waves: [{ at: 40, spawn: { buggy: 3 }, near: 'route', task: 'comboio', msg: 'Saqueadores na estrada do comboio!' },
+    waves: [{ at: 12, spawn: { drone: { n: 2, far: true } }, msg: 'Dois drones de vigia rondando o depósito: derrube antes que chamem reforço.' }, // 22/12: tira os 40 s parados do começo, sem pico
+      { at: 40, spawn: { buggy: 3 }, near: 'route', task: 'comboio', msg: 'Saqueadores na estrada do comboio!' },
       { at: 'clear', delay: 15, after: 90, spawn: { buggy: 2, drone: { n: 2, far: true } }, hunt: 'saucer', msg: 'Drones atrás do disco carregado.' }],
     hints: [{ t: 2, txt: 'Disco: roda do mouse sobe e desce; clique o direito sobre a carga para ligar o raio. Se algo escapar do feixe, passe embaixo com o raio ligado: dá para pegar no ar (o raio X mostra em rosa o que está caindo).' }] },
   { id: 't12', title: 'Abrigos do Vale', vehicles: ['saucer', 'heli', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Ártico âmbar', heat: .4, dirs: 2, airDirs: 2, par: 420,
@@ -9862,18 +9871,20 @@ const MISSIONS = [
     hints: [{ t: 2, txt: 'Bigfoot: pule as rampas e suba os morros de frente. As torres são os pontos vermelhos que o radar ainda mostra; o Mamute (6) derruba uma de longe com o canhão de impacto.' }] },
   { id: 't20', title: 'Corisco nas Trilhas', vehicles: ['corisco', 'bigfoot', 'hover', 'heavy', 'tank', 'heli', 'saucer', 'turret'], support: 'turret', remote: true, par: 240, preset: 'Savana em faixas', heat: .6, dirs: 3, airDirs: 1,
     brief: 'O Buggy Corisco é leve e rápido: derrapa nas curvas (Espaço puxa o freio de mão), pula as rampas de sucata e atravessa os rios. A metralhadora giratória limpa a infantaria mecânica e as bolas de energia fazem curva fechada atrás dos alvos. Cace as colunas nos três vales antes que cheguem à base. Torreta = 1, Tanque = 2, Helicóptero = 3, Disco = 4, Mamute = 6, Aerodeslizador = 7, Bigfoot = 8, Buggy = 9.',
-    objectives: [{ type: 'waves', label: 'Pare as colunas (3 ondas)' }, { type: 'protect', min: .4, label: 'Mantenha a base acima de 40%' }],
+    objectives: [{ type: 'bonus', veh: 'corisco', kind: 'buggy', n: 6, label: 'Bônus: derrube 6 saqueadores pilotando o Buggy Corisco (9)' }, { type: 'waves', label: 'Pare as colunas (3 ondas)' }, { type: 'protect', min: .4, label: 'Mantenha a base acima de 40%' }],
     waves: [{ at: 5, spawn: { buggy: 8, crawler: 5 }, msg: 'Saqueadores e rastejadores nos três vales! Tecla 9 = Buggy Corisco.' },
       { at: 'clear', delay: 5, spawn: { buggy: 9, crawler: 7, drone: { n: 6, far: true } } },
-      { at: 'clear', delay: 5, spawn: { crawler: 10, buggy: 10, fighter: 4 }, armored: true, msg: 'Coluna blindada! Use as bolas de energia.' }],
+      { at: 'clear', delay: 5, after: 75, spawn: { crawler: 5, buggy: 5, fighter: 2 }, armored: true, msg: 'Coluna blindada! Use as bolas de energia.' }, // 22/12: 3ª onda em duas metades (pico 59 → menos inimigos juntos)
+      { at: 'clear', delay: 20, after: 20, spawn: { crawler: 5, buggy: 5, fighter: 2 }, armored: true, msg: 'Segunda metade da coluna blindada!' }],
     hints: [{ t: 2, txt: 'Buggy: entre na curva, puxe o Espaço e solte; ele gira derrapando. Clique direito = bolas de energia perseguidoras.' }] },
 
   { id: 't21', title: 'Asas Capturadas', vehicles: ['jet', 'corisco', 'bigfoot', 'hover', 'heavy', 'tank', 'heli', 'saucer', 'turret'], support: 'turret', remote: true, par: 260, preset: 'Savana em faixas', heat: .9, dirs: 2, airDirs: 3,
     brief: 'Os engenheiros religaram um caça Lâmina abatido. Ele é rápido e frágil: passe pelos bombardeiros, atire e saia. Tecla 0 = caça capturado; os outros veículos estão no painel (Tab).',
-    objectives: [{ type: 'waves', label: 'Intercepte as três esquadrilhas' }, { type: 'protect', min: .35, label: 'Mantenha a base acima de 35%' }],
+    objectives: [{ type: 'bonus', veh: 'jet', kind: 'fighter', n: 5, label: 'Bônus: derrube 5 caças pilotando o caça capturado (0)' }, { type: 'waves', label: 'Intercepte as três esquadrilhas' }, { type: 'protect', min: .35, label: 'Mantenha a base acima de 35%' }],
     waves: [{ at: 4, spawn: { fighter: 10, bomber: 2 }, msg: 'Esquadrilha a caminho! Teste o caça capturado (0).' },
       { at: 'clear', delay: 5, spawn: { fighter: 12, bomber: 3, saucer: 1, drone: { n: 8, far: true } }, msg: 'Disco Ossari na esquadrilha: cuidado com os raios!' },
-      { at: 'clear', delay: 5, spawn: { fighter: 14, bomber: 4, buggy: 5 }, armored: true, msg: 'Esquadrilha blindada!' }],
+      { at: 'clear', delay: 5, after: 75, spawn: { fighter: 7, bomber: 2, buggy: 3 }, armored: true, msg: 'Esquadrilha blindada!' }, // 22/12: 3ª onda em duas metades
+      { at: 'clear', delay: 20, after: 20, spawn: { fighter: 7, bomber: 2, buggy: 2 }, armored: true, msg: 'Segunda esquadrilha blindada!' }],
     hints: [{ t: 2, txt: 'Caça: W acelera, Shift turbo; o nariz segue a mira. Ele não para no ar como o helicóptero.' }] },
   { id: 't22', title: 'Ofensiva Final', bossTake: 2.5, /* 17/12: mísseis rendem 2,5× na matriz — no máximo 1 recarga */ vehicles: ['turret', 'tank', 'heavy', 'heli', 'hover', 'bigfoot', 'corisco', 'jet', 'saucer', 'drone'], support: 'turret', remote: true, waveMul: 1, preset: 'Invasão violeta', heat: .95, bossHp: 1.3, dirs: 3, airDirs: 3, par: 330,
     brief: 'Tudo o que a Pico-7 tem contra tudo o que os Ossari têm: duas naves-matriz, Colossos, discos e enxames. São 10 veículos, teclas 1 a 9 e 0: Torreta 1, Tanque 2, Helicóptero 3, Disco 4, Caça Gavião 5, Mamute 6, Aerodeslizador 7, Bigfoot 8, Buggy 9 e Drone 0. Derrube as escoltas aéreas para desligar os escudos das matrizes.',
@@ -9881,8 +9892,8 @@ const MISSIONS = [
     waves: [{ at: 3, spawn: { dropship: 2, fighter: 10 }, msg: 'Duas matrizes entrando na atmosfera!' },
       { at: 30, spawn: { crawler: 10, buggy: 10, drone: { n: 10, far: true } } },
       { at: 65, spawn: { bomber: 6, fighter: 10, saucer: 2 }, msg: 'Discos Ossari na ofensiva!' },
-      { at: 100, spawn: { fighter: 14, buggy: 8, crawler: 7 } },
-      { at: 140, spawn: { bomber: 6, fighter: 12, drone: { n: 12, far: true } } }],
+      { at: 85, spawn: { fighter: 14, buggy: 8, crawler: 7 } }, // 22/12: 100 → 85 s
+      { at: 115, spawn: { bomber: 6, fighter: 12, drone: { n: 12, far: true } } }],
     hints: [{ t: 2, txt: 'Tab mostra o painel dos 10 veículos. O que você não pilota luta sozinho. Matriz com escudo: derrube primeiro os caças e Colossos da escolta.' }] },
   // ===== CAMPANHA 2 · Treinamento Antidrone 2026 =====
   // Escola de guerra eletrônica: o recruta passa por módulos curtos, como num curso militar (tiro básico → alvo móvel →
@@ -9924,18 +9935,18 @@ const ARCADE = { id: 'arcade', title: 'Arcade', arcade: true, objectives: [{ typ
 // Teste livre: sem ondas e sem vitória — sai pelo Esc. Vários veículos, troca pelas teclas numéricas.
 const MOBA_TEST = { id: 'moba', cat: 'moba', title: 'MOBA · 3 contra 3', moba: true, cruz: true, pil: { B: 3 }, remote: true, preset: 'Noite Ossari (retrô)',
   vehicles: ['tank', 'bigfoot', 'heli', 'turret'],
-  objectives: [{ type: 'protect', min: MOBA_FIM, label: 'Sua base' }, { type: 'baseB', label: 'Derrube a base inimiga' }], waves: [],
-  hints: [{ t: 3, txt: 'Três contra três. O mapa à direita mostra as 3 pistas: azul à esquerda, vermelha no meio, verde à direita. Ande com a onda de robôs da pista, derrube as torres e depois a base. Cada torre tira 8% da base inimiga.' },
+  objectives: [{ type: 'protect', get min() { return MOBA_R.fim; }, label: 'Sua base' }, { type: 'baseB', label: 'Derrube a base inimiga' }], waves: [],
+  hints: [{ t: 3, txt: 'Três contra três. O mapa à direita mostra as 3 pistas: azul à esquerda, vermelha no meio, verde à direita. Ande com a onda de robôs da pista, derrube as torres e depois a base. Cada torre tira 15% da base inimiga.' },
     { t: 22, txt: 'Abates rendem minério. Veículo destruído volta pela fábrica: aperte o número dele para passar na frente da fila, ou sair na hora se houver minério. Se você ficar parado, seu time luta com um a menos.' }] };
 // 4 jogadores: 2 contra 2, duas pistas e uma travessa com torre neutra no meio
 const MOBA_DUO = { id: 'moba2', cat: 'moba', title: 'MOBA · 2 contra 2', moba: true, duo: true, pil: { B: 2 }, remote: true, preset: 'Noite Ossari (retrô)',
   vehicles: ['tank', 'heli', 'turret'],
-  objectives: [{ type: 'protect', min: MOBA_FIM, label: 'Sua base' }, { type: 'baseB', label: 'Derrube a base inimiga' }], waves: [],
+  objectives: [{ type: 'protect', get min() { return MOBA_R.fim; }, label: 'Sua base' }, { type: 'baseB', label: 'Derrube a base inimiga' }], waves: [],
   hints: [{ t: 3, txt: 'Dois contra dois: duas pistas longas e uma travessa amarela ligando o meio delas. No meio da travessa há uma torre neutra: derrube-a (ou não deixe os Ossari ficarem perto dela) e o próximo par de superunidades sai só do seu lado.' }] };
 // 5 jogadores: fortaleza — 2 defendem (3 torres por pista, fábrica em dobro), 3 atacam com 12 minutos
 const MOBA_FORT = { id: 'moba5', cat: 'moba', title: 'MOBA · Fortaleza 3 contra 2', moba: true, fort: true, pil: { B: 2 }, remote: true, preset: 'Noite Ossari (retrô)',
   vehicles: ['tank', 'bigfoot', 'heli', 'turret'],
-  objectives: [{ type: 'protect', min: MOBA_FIM, label: 'Sua base' }, { type: 'baseB', label: 'Derrube a fortaleza inimiga' }, { type: 'tempo', s: 720, label: 'Derrube a fortaleza em 12 minutos' }], waves: [],
+  objectives: [{ type: 'protect', get min() { return MOBA_R.fim; }, label: 'Sua base' }, { type: 'baseB', label: 'Derrube a fortaleza inimiga' }, { type: 'tempo', s: 720, label: 'Derrube a fortaleza em 12 minutos' }], waves: [],
   hints: [{ t: 3, txt: 'Fortaleza: vocês são 3 atacando 2. A defesa tem 3 torres por pista e fabrica veículos em dobro. Vocês têm 12 minutos para derrubar a base dela.' }] };
 // 3 bases, uma pista por base, encontro no meio (modo para 3 pessoas; vagas vazias são robôs)
 // 17/12: da missão 10 em diante a base tem pista de voo e 3 caças Gavião (1 na tecla, 2 de ala da IA)
@@ -9944,7 +9955,7 @@ for (const m of MISSIONS) if (/^t(1\d|2[0-2])$/.test(m.id)) { m.runway = true; i
   if (m.vehicles.includes('gaviao')) { const tx = ' Caça Gavião = ' + VKEY.gaviao + ' (decola pela pista ao norte; mais 2 caças de ala da IA).'; if (m.papeis !== undefined) m.papeis += tx; else m.brief += tx; } }
 const MOBA_TRI = { id: 'moba3', cat: 'moba', title: 'MOBA · 3 bases', moba: true, hub: true, teams: 3, pil: { B: 2, C: 2 }, remote: true, preset: 'Noite Ossari (retrô)',
   vehicles: ['tank', 'heli', 'turret'],
-  objectives: [{ type: 'protect', min: MOBA_FIM, label: 'Sua base' }, { type: 'aliancas', label: 'Seja a última base de pé' }], waves: [],
+  objectives: [{ type: 'protect', get min() { return MOBA_R.fim; }, label: 'Sua base' }, { type: 'aliancas', label: 'Seja a última base de pé' }], waves: [],
   hints: [{ t: 3, txt: 'Três bases, cada uma por si. Só uma pista sai da sua base e ela encontra as outras duas no centro. De lá, escolha: base B (vermelha) ou base C (verde). Quem ataca um lado deixa o outro aberto.' }] };
 
 const MOBA_ALI = { id: 'moba4', cat: 'moba', title: 'MOBA · Alianças (4 equipes)', moba: true, dip: true, teams: 4, sandbox: true, remote: true, preset: 'Noite Ossari (retrô)',
@@ -9980,6 +9991,7 @@ function startMission(m, arcadeVeh) {
   buildFlares();
   setupCorridors(m.arcade ? { dirs: 3 } : m); clearSightlines(); G.vehPanel = false; setTimeout(() => { renderVehPanel(); renderAiPanel(); if (AIM.on) setAiMode(true); }, 0);
   objectives = m.objectives.map(o => Object.assign({}, o, { prog: 0, done: false, idx: 0 }));
+  G.porTempo = false; G.limT = tempoLimite(m); if (G.limT) objectives.push({ type: 'limite', label: 'Tempo: ' + mmss(G.limT), prog: 0, done: false, idx: 0 });
   waveIdx = 0; waveDelay = 0; hintIdx = 0;
   G.zoom = 1; G.sel = null; G.locked = false; G.lockP = 0; G.holding = false; G.autoAim = false; G.autoTgt = null; G.camInit = false; G.guide = false; G.eDmg = 1; G.eRate = 1; G.convoyLeft = 0; skyFade = null;
   $('guide').style.display = 'none';
@@ -10502,12 +10514,24 @@ function detonateDrone(e) {
 function onKill(e) {
   mxOnKill(e);
   if (e.abduct > 0) for (const o of objectives) if (o.type === 'abduct' && !o.done) { o.prog++; radio(`Drone abduzido (${Math.min(o.prog, o.n)}/${o.n}).`); }
+  for (const o of objectives) if (o.type === 'bonus' && !o.done && e.kind === o.kind && !e.lastSrc && player && player.kind === o.veh && ++o.prog >= o.n) { o.done = true; G.score += 500; radio('Bônus cumprido: ' + o.label.replace('Bônus: ', '') + '. +500 pontos.'); sfx('power', .6); } // 22/12: trocar de veículo rende
   for (const o of objectives) if (o.type === 'kill' && !o.done && (o.what === e.kind || o.what === 'any')) { o.prog++; if (o.prog >= o.n) { o.done = true; radio('Objetivo concluído: ' + o.label); sfx('beep'); } }
 }
 function updateMission(dt) {
   if (NET.guest) { netGuestMission(dt); return; }
   if (NET.host) { netHostMission(); NET.fwd = true; try { missionStep(dt); } finally { NET.fwd = false; } } else missionStep(dt);
 }
+// TEMPO LIMITE (21/12, pedido do Thales: "o contato hostil deve ter tempo limite para todas as missões ... em torno de 2 ou 3 minutos,
+// calcular com base na quantidade de inimigos"): 90 s + 1,5 s por inimigo das ondas, entre 2 e 3 min; nunca antes de 30 s depois da
+// última onda marcada (teto 3:20). Fora: MOBA, arcade, teste livre e pistas de prova. Acabou o tempo com a base de pé = missão cumprida.
+function tempoLimite(m) {
+  if (!m || m.moba || m.arcade || m.sandbox || m.trials || !m.waves) return 0;
+  let n = 0, ult = 0; for (const w of m.waves) { for (const v of Object.values(w.spawn || {})) n += typeof v === 'number' ? v : (v && v.n) || 0; if (typeof w.at === 'number') ult = Math.max(ult, w.at); }
+  const trab = m.objectives.filter(o => TIPO_TRAB.has(o.type)).length; // 22/12: +30 s por objetivo de carga/escolta/sabotagem (disco a 52 m/s: ida e volta de 900 m ≈ 36 s + recolher ≈ 30 s + luta)
+  return Math.round(Math.min(240, Math.max(clamp(90 + 1.5 * n, 120, 180), ult + 30) + 30 * trab));
+}
+const TIPO_TRAB = new Set(['cargo', 'escort', 'people', 'sabotage', 'move', 'hold', 'intercept', 'killdef']); // 22/12: objetivo de trabalho (carga, escolta, sabotagem…) não cumprido no relógio = libera a próxima, mas nota até B e metade dos pontos
+const mmss = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 function missionStep(dt) {
   const m = G.mission;
   G.time += dt; try { ddaStep(dt); } catch (err) { G.dda = 1; } try { salvoRun(dt); } catch (err) { G.salvos = null; console.error('[salva]', err); } enemyCommander(dt); updateResources(dt); try { armStep(dt); } catch (err) { console.error('[armeiros]', err); } if (m.moba) { updateLaneWaves(dt); updateDiplomacy(dt); }
@@ -10520,7 +10544,8 @@ function missionStep(dt) {
     let go = false;
     if (w.at === 'clear') { // por horário: chega após w.after s (padrão 40) mesmo sem limpar; limpar antecipa
       waveDelay += dt; G.clearT = hostiles() === 0 ? (G.clearT || 0) + dt : 0;
-      if (G.clearT >= (w.delay || 3) || waveDelay >= (w.after || 40)) go = true; }
+      if (G.clearT >= (w.delay || 3) || waveDelay >= (w.after || 40)) go = true;
+      if (G.limT && G.time >= G.limT - 30 - 25 * (m.waves.length - waveIdx - 1)) go = true; } // 22/12: relógio perto do fim: adianta a onda (25 s entre as que faltam, a última com 30 s de luta)
     else if (typeof w.at === 'string') go = !!(MX && MX.flag[w.at] !== undefined && G.time - MX.flag[w.at] >= (w.delay || 0)); // onda por evento da fase ('def', 'lift', 'move'...)
     else if (G.time >= w.at) go = true;
     if (go) { if (w.grupos) coopWave(w); else spawnWave(w); waveIdx++; waveDelay = 0; G.clearT = 0; }
@@ -10532,7 +10557,8 @@ function missionStep(dt) {
     if (o.done) continue;
     if (o.type === 'waves' && waveIdx >= m.waves.length && hostiles() === 0) { o.done = true; radio('Objetivo concluído: ' + o.label); sfx('beep'); }
     if (o.type === 'aliancas' && TEAM.on && TEAM.ids.every(t => t === 'A' || !hostile('A', t) || teamIntegrity(t) < fimBase())) { o.done = true; radio(LANE.dip ? 'VITÓRIA: só restam você e seus aliados!' : 'VITÓRIA: a sua é a última base de pé!'); if (LANE.dip) showHint('Vitória! As equipes inimigas caíram. As alianças continuam: fique de olho em quem quer trair.'); sfx('power', 1); }
-    if (o.type === 'baseB' && BASE_B.on && baseBIntegrity() < MOBA_FIM) { o.done = true; radio('BASE INIMIGA DESTRUÍDA!'); sfx('power', 1); }
+    if (o.type === 'limite') { o.label = 'Tempo: ' + mmss(Math.max(0, G.limT - G.time)); if (!o.aviso && G.limT - G.time <= 30) { o.aviso = true; radio('Faltam 30 segundos!'); sfx('alarm', .4); } continue; } // 22/12: aviso de 30 s
+    if (o.type === 'baseB' && BASE_B.on && baseBIntegrity() < MOBA_R.fim) { o.done = true; radio('BASE INIMIGA DESTRUÍDA!'); sfx('power', 1); }
     if (o.type === 'tempo' && !o.done) { if (objectives.some(q => q.type === 'baseB' && q.done)) o.done = true; else if (LW.on && LW.time > o.s && !G.ended) { G.failT = 2.5; G.failReason = 'A fortaleza resistiu aos ' + Math.round(o.s / 60) + ' minutos.'; G.ended = true; }
       else if (LW.on) { const rest = Math.max(0, o.s - LW.time); o.label = 'Derrube a fortaleza: faltam ' + Math.floor(rest / 60) + ':' + String(Math.floor(rest % 60)).padStart(2, '0'); } }
     if ((o.type === 'rescue' && RESC.saved >= o.n) || (o.type === 'supply' && RESC.crates >= o.n) || ((o.type === 'drop' || o.type === 'abduct') && o.prog >= o.n)) { o.done = true; radio('Objetivo concluído: ' + o.label); sfx('beep'); }
@@ -10562,8 +10588,10 @@ function missionStep(dt) {
   const integ = baseIntegrity();
   const prot = objectives.find(o => o.type === 'protect');
   if (!G.ended && prot && integ < prot.min && !(NET.on && LANE.hub)) { G.failT = 2.5; G.failReason = m.arcade ? 'A base caiu na onda ' + G.wave + '.' : 'A base foi destruída.'; G.ended = true; }
-  if (!G.ended && !m.arcade && !m.sandbox && objectives.filter(o => o.type !== 'protect' && o.type !== 'portao').every(o => o.done)) { // teste livre (MOBA): não termina sozinho
-    G.ended = true; G.winT = 2.5; showBanner(m.moba ? 'VITÓRIA' : 'MISSÃO CUMPRIDA'); sfx('beep'); if (TRIAL.on) trialSummary();
+  if (!G.ended && !m.arcade && !m.sandbox && (objectives.filter(o => o.type !== 'protect' && o.type !== 'portao' && o.type !== 'limite' && o.type !== 'bonus').every(o => o.done) || (G.limT && G.time >= G.limT))) { // teste livre (MOBA): não termina sozinho
+    const tempo = G.limT && G.time >= G.limT && !objectives.filter(o => o.type !== 'protect' && o.type !== 'portao' && o.type !== 'limite' && o.type !== 'bonus').every(o => o.done);
+    if (tempo) { const falta = objectives.filter(o => !o.done && o.type !== 'protect' && o.type !== 'portao' && o.type !== 'limite' && o.type !== 'bonus').map(o => o.label); G.porTempo = objectives.some(o => !o.done && TIPO_TRAB.has(o.type)); if (G.porTempo) G.score = Math.round(G.score * .5); radio('Tempo esgotado com a base de pé: missão encerrada.' + (falta.length ? ' Ficou por fazer: ' + falta.join('; ') + '.' : '')); } // 22/12: diz o que faltou
+    G.ended = true; G.winT = 2.5; showBanner(tempo ? 'TEMPO ESGOTADO · BASE DE PÉ' : m.moba ? 'VITÓRIA' : 'MISSÃO CUMPRIDA'); sfx('beep'); if (TRIAL.on) trialSummary();
     // objetivo cumprido: o que sobrou do ataque se autodestrói (sem pontos) — não fica inimigo nem quadrado no fim
     let left = 0; for (const e of enemies) if (e.alive && !e.dying) { e.selfDestruct = rand(.15, 1.8); left++; }
     if (left && enemies.some(e => e.selfDestruct && e.hostile)) radio('Sem comando, os invasores restantes se autodestroem.');
@@ -10611,9 +10639,9 @@ function endMission(win) {
     text = G.failReason || '';
   } else if (win) {
     prog.done[m.id] = true; store.set('ch_prog', prog);
-    $('resTitle').textContent = 'Missão cumprida';
+    $('resTitle').textContent = G.porTempo ? 'Missão encerrada pelo tempo' : 'Missão cumprida';
     const LL = campList(m), idx = LL.indexOf(m);
-    text = idx === LL.length - 1 ? 'A campanha tutorial da Serra do Espinhaço terminou. As próximas regiões estão em produção.' : 'O comando registrou o seu desempenho. Próxima missão liberada.';
+    text = G.porTempo ? 'A base resistiu, mas o objetivo não foi cumprido a tempo: metade dos pontos e nota no máximo B. Próxima missão liberada.' : idx === LL.length - 1 ? 'A campanha tutorial da Serra do Espinhaço terminou. As próximas regiões estão em produção.' : 'O comando registrou o seu desempenho. Próxima missão liberada.';
   } else { $('resTitle').textContent = 'Missão fracassada'; text = G.failReason || ''; }
   if (m.moba) { $('resTitle').textContent = win ? 'Vitória' : 'Derrota'; text = win ? 'A base inimiga caiu em ' + fmtTime(G.time) + '.' : 'A sua base caiu. As torres e as ondas sozinhas não seguram: o time precisa dos três lutando.'; }
   $('resText').textContent = text;
@@ -10669,7 +10697,7 @@ function updEnemyMarks(v) {
       const pxR = (e.radius || 3) / (Math.max(1, e.pos.distanceTo(camera.position)) * Math.tan(camera.fov * DEG / 2)) * H2;
       const sz = Math.round(Math.min(260, Math.max(12 + 40 * (1 - Math.sqrt(d / RADAR_RANGE)), pxR * 2.6)));
       // marrom = detectado; vermelho = dentro do alcance de travar míssil (1,1 km) ou, sem míssil, da arma principal
-      const w1 = v.def.weapons[1], hot = w1 && w1.kind === 'missile' ? e.pos.distanceTo(camera.position) <= LOCK_RANGE : d <= reach;
+      const w1 = v.def.weapons[1], hot = w1 && w1.kind === 'missile' ? e.pos.distanceTo(camera.position) <= lockR() : d <= reach;
       const cls = 'emk' + (G.marks && G.marks.includes(e) ? ' mk' : e === G.sel ? ' sel' : e.kind === 'power' ? ' pw' : hot ? ' hot' : '') + (d <= reach ? ' in' : '');
       if (el.className !== cls) el.className = cls;
       if (el._sz !== sz) { el._sz = sz; el.style.width = el.style.height = sz + 'px'; }
@@ -10767,6 +10795,8 @@ function updateHud(dt) {
     if (o.type === 'protect') { const ig = baseIntegrity(); t += ` · ${Math.round((LW.on ? mobaPct('A') : ig) * 100)}%`; if (ig < o.min + .15) li.className = 'bad'; }
     if (o.type === 'portao') { t += ` · ${o.prog}%`; if (o.prog < 35) li.className = 'bad'; }
     if (o.type === 'zona') t += ` (${o.prog}/${o.n} s)`;
+    if (o.type === 'bonus') t += ` (${Math.min(o.prog, o.n)}/${o.n})`;
+    if (o.type === 'limite' && G.limT - G.time < 30) li.className = 'bad';
     if (o.type === 'baterias') t += ` (${Math.floor(o.prog / 100)}/2)` + (!o.done && o.prog >= 100 ? ` · a outra em ${o.prog % 100} s` : '');
     if (o.type === 'baseB') t += ` · resta ${Math.round(mobaPct('B') * 100)}%`;
     if (o.type === 'aliancas') t += ' · ' + TEAM.ids.filter(x => x !== 'A' && baseOf(x === NET.eq ? 'A' : x) !== undefined && (x !== 'D' || BASE_D.on)).map(x => x + ' ' + Math.round(mobaPct(x) * 100) + '%' + (hostile('A', x) ? '' : ' 🤝')).join(' · ');
@@ -11984,7 +12014,7 @@ function netStart(c) {
     nid: 0, map: new Map(), q: [], shots: [], moved: new Map(), ready: new Set(), resp: 0, tV: 0, tE: 0, tB: 0, tO: 0, sentReady: false, grp: '', obj: '', pl: {}, hum, win: '', bots: Object.fromEntries(['A', 'B', 'C'].map(t => [t, clamp(Math.round(+(c.bots || {})[t]) || 0, 0, 3)])), over: false, hash: '', hashBad: null, pend: null, placar: null });
   const m = Object.assign({}, m0, { vehicles: NET.rost.map(r => r.kind), support: undefined, remote: true }); if (NET_CLIMAS.includes(c.clima)) { m.preset = c.clima; m.waves = m.waves && m.waves.map(w => ({ ...w, sky: undefined })); }
   if (c.modo === 'coop') { m.waveMul = (m0.waveMul || 1.35) * (1 + .4 * (hum - 1)); m.bossHp = (m0.bossHp || 1) * (1 + .5 * (hum - 1)); } // mais gente, mais inimigos
-  else if (c.modo === 'moba') m.objectives = [{ type: 'protect', min: MOBA_FIM, label: 'Sua base' }, { type: 'baseB', label: 'Derrube a base inimiga' }];
+  else if (c.modo === 'moba') m.objectives = [{ type: 'protect', get min() { return MOBA_R.fim; }, label: 'Sua base' }, { type: 'baseB', label: 'Derrube a base inimiga' }];
   const R0 = Math.random; try { netReseed(1); startMission(m); } finally { Math.random = R0; NET.seed = 0; }
   NET.env = ENV.list.slice(); NET.env.forEach((o, i) => { o.ni = i; });
   let h = 7; for (const o of NET.env) h = (Math.imul(h, 31) + Math.round(o.x * 10) * 7 + Math.round(o.z * 10)) | 0; NET.hash = h + ':' + NET.env.length + ':' + buildings.length;
@@ -12151,7 +12181,7 @@ function netFrame(dt) {
   if (NET.guest) { for (const e of enemies) netEntStep(e, dt); for (const u of LW.allies) netEntStep(u, dt);
     if (player && player.alive) for (const e of enemies.slice()) if (e.kind === 'power' && e.alive && e.pos.distanceTo(player.pos) < 9) collectPower(e); }
   // veículo destruído: volta sozinho na vaga da base
-  if (player && !player.alive && LANE.hub && baseIntegrity() < MOBA_FIM) { if (!NET.over) showBanner('SUA BASE CAIU: ACOMPANHE O FIM'); }
+  if (player && !player.alive && LANE.hub && baseIntegrity() < MOBA_R.fim) { if (!NET.over) showBanner('SUA BASE CAIU: ACOMPANHE O FIM'); }
   else if (player && !player.alive && !NET.over && !G.ended) { const co = NET.modo === 'coop', at = [player.pos.x, player.pos.z];
     if (!NET.resp) { NET.resp = now + (co ? (G.mission.coop && G.mission.coop.volta || 12) * 1000 : 8000); NET.soc = 0; }
     const help = co && vehicles.find(v => v !== player && v.nick && v.alive && netHelpD(at, v)); NET.soc = help ? NET.soc + dt : Math.max(0, NET.soc - dt);
@@ -12175,8 +12205,8 @@ function netHostMission() {
   if (G.failT > 0 && !G.ended) { G.failT = 0; G.failReason = ''; hideBanner(); G.bannerFail = false; } // perder o veículo não encerra a partida
   if (G.ended) return;
   if (NET.modo === 'coop') { if (!vehicles.some((v, i) => NET.rost[i].id && !NET.rost[i].ai && v.alive)) { G.ended = true; G.failT = 2.5; G.failReason = 'Todos os jogadores caíram ao mesmo tempo.'; } }
-  else if (LANE.hub) { const viva = ['A', 'B', 'C'].filter(t => teamIntegrity(t) >= MOBA_FIM); if (viva.length <= 1) { NET.win = viva[0] || 'A'; G.ended = true; if (NET.win === 'A') { G.winT = 2.5; showBanner('VITÓRIA'); } else { G.failT = 2.5; G.failReason = 'A equipe ' + NET.win + ' ficou com a última base de pé.'; } } }
-  else if (objectives.some(o => o.type !== 'protect' && o.done)) { G.ended = true; G.winT = 2.5; showBanner('VITÓRIA'); }
+  else if (LANE.hub) { const viva = ['A', 'B', 'C'].filter(t => teamIntegrity(t) >= MOBA_R.fim); if (viva.length <= 1) { NET.win = viva[0] || 'A'; G.ended = true; if (NET.win === 'A') { G.winT = 2.5; showBanner('VITÓRIA'); } else { G.failT = 2.5; G.failReason = 'A equipe ' + NET.win + ' ficou com a última base de pé.'; } } }
+  else if (objectives.some(o => o.type !== 'protect' && o.type !== 'bonus' && o.done)) { G.ended = true; G.winT = 2.5; showBanner('VITÓRIA'); }
 }
 function netEnd(win) { if (NET.over) return; NET.over = true; { const i = coopIdx(G.mission.id); if (win && i >= 0) { if (i + 1 > (+store.get('ch_coop', 0) || 0)) store.set('ch_coop', i + 1); NET.prox = COOP[i + 1] && COOP[i + 1].id; } } const pl = {}; for (const r of NET.rost) if (!r.ai && r.nick) pl[r.nick] = NET.pl[r.id] || 0; NET.placar = pl; if (NET.host) { netFlushEv(); Rede.manda({ k: 'fim', v: NET.win || '', win: !!win, por: G.failReason || '', pl, t: r1(G.time) }); } Rede.partida(false); }
 function netStop() { const was = NET.on; Object.assign(NET, { on: false, guest: false, host: false, wait: false, apply: false, ghost: false, fwd: false, eq: 'A', seed: 0 }); if (NET.map) NET.map.clear(); NET.q = []; NET.shots = []; return was; }
@@ -12410,4 +12440,4 @@ frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateWear(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); if (INF.units.length && G.state === 'play') updateInfantry(dt); } }
 upgradeTextures();
 if (/[?&]bot=1/.test(location.search)) G.bot = true;
-window.__CH = { rumoBase, lancadorStep, padDe, iaVolta, muzzleWorld, ARMR, RACKS, armSetup, MOBA_DUO, MOBA_FORT, cargoGuide, MENU_BOLTS, updateLane, mmapFrame, heroisDe, PIL, PIL_CFG, FAB, fabKey, fabVeic, MMAP, MOBA_TEST, MOBA_TRI, MOBA_FIM, mobaPct, pilSetup, lwSpawn, startMission, MOB, mobMem, mobThink, mobPick, mobScore, mobHit, mobHeavy, NC, COOP, coopMark, NET, Rede, netBegin, netRespawn, netVehRow, damagePlayer, damageEnemy, spawnProjectile, projectiles, ENEMY, NET_MAPAS, buildWorld, TECHS, techBuy, techToggle, armorPlates, TEAM, DIP, hostile, teamIntegrity, MOBA_ALI, XBASES, dipAct, dipToggle, dipSync, updateDiplomacy, get OBJ() { return objectives; }, LW, LANE, groundLaunch, aimBuilding, SLIDE, crashHit, propMove, envQuery, barrierBlock, lightShown, darkenPiece, COLOR_HALOS, COLOR_LIGHTS, LIGHTS, wreckVehicle, SHIP_FL, get MX() { return MX; }, JAM, mxStep, switchByKey, cargoDeliver, mxHurtTruck, spawnWave, tierSpread, mxJamHide, endMission, mxTaskTarget, mxDefsDown, mxMamDeliver, tierCalc, tierFinish, tierPar, get prog() { return prog; }, LANE, LANE_GL, LIGHTS, LW, LW_UNIT, LW_TOWER, lanePlan, MOBA_TEST, BASE_B, baseBIntegrity, BASE_LOD, spawnProjectile, SHOT_STARS, SMALL_STARS, SOM, CARGO, CARRY, BEAM, addCargo, cargoZone, TR, buildings, PADS, heightAt, get mouse() { return mouse; }, keys, STYLE, styleText, EXT, MODEL_SLOTS, applyExternalModel, impact, impactDir, VEH_LIGHTS, FIRE, beamMotes, TRIAL, objectives: () => objectives, RESC, civStep, rescueStep, LMARKS, RAMPS, groundAt, landJump, TREE_LOD, updateTreeLOD, M, rotorDamage, rotorLost, aircraftContact, INF, JOBS, startJob, updateRepairs, updateInfantry, spawnInfantry, PART_JOB, drawRadar, sheets, WEAR, wearStamp, lightning, FIRE, JOBS, buyTech, fire, projectiles2: () => projectiles, ECMD, EMEM, DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; }, hurtVehicle, switchTo, bladeState };
+window.__CH = { tempoLimite, MOBA_R, mslR, lockR, rumoBase, lancadorStep, padDe, iaVolta, muzzleWorld, ARMR, RACKS, armSetup, MOBA_DUO, MOBA_FORT, cargoGuide, MENU_BOLTS, updateLane, mmapFrame, heroisDe, PIL, PIL_CFG, FAB, fabKey, fabVeic, MMAP, MOBA_TEST, MOBA_TRI, MOBA_FIM, mobaPct, pilSetup, lwSpawn, startMission, MOB, mobMem, mobThink, mobPick, mobScore, mobHit, mobHeavy, NC, COOP, coopMark, NET, Rede, netBegin, netRespawn, netVehRow, damagePlayer, damageEnemy, spawnProjectile, projectiles, ENEMY, NET_MAPAS, buildWorld, TECHS, techBuy, techToggle, armorPlates, TEAM, DIP, hostile, teamIntegrity, MOBA_ALI, XBASES, dipAct, dipToggle, dipSync, updateDiplomacy, get OBJ() { return objectives; }, LW, LANE, groundLaunch, aimBuilding, SLIDE, crashHit, propMove, envQuery, barrierBlock, lightShown, darkenPiece, COLOR_HALOS, COLOR_LIGHTS, LIGHTS, wreckVehicle, SHIP_FL, get MX() { return MX; }, JAM, mxStep, switchByKey, cargoDeliver, mxHurtTruck, spawnWave, tierSpread, mxJamHide, endMission, mxTaskTarget, mxDefsDown, mxMamDeliver, tierCalc, tierFinish, tierPar, get prog() { return prog; }, LANE, LANE_GL, LIGHTS, LW, LW_UNIT, LW_TOWER, lanePlan, MOBA_TEST, BASE_B, baseBIntegrity, BASE_LOD, spawnProjectile, SHOT_STARS, SMALL_STARS, SOM, CARGO, CARRY, BEAM, addCargo, cargoZone, TR, buildings, PADS, heightAt, get mouse() { return mouse; }, keys, STYLE, styleText, EXT, MODEL_SLOTS, applyExternalModel, impact, impactDir, VEH_LIGHTS, FIRE, beamMotes, TRIAL, objectives: () => objectives, RESC, civStep, rescueStep, LMARKS, RAMPS, groundAt, landJump, TREE_LOD, updateTreeLOD, M, rotorDamage, rotorLost, aircraftContact, INF, JOBS, startJob, updateRepairs, updateInfantry, spawnInfantry, PART_JOB, drawRadar, sheets, WEAR, wearStamp, lightning, FIRE, JOBS, buyTech, fire, projectiles2: () => projectiles, ECMD, EMEM, DIFF, damagePlayer, explode, projectiles, ENV, clearSightlines, AIM, setAiMode, aiShare, FLARES, buildFlares, starPass, applyGfx: () => applyGfx(), baseIntegrity: () => baseIntegrity(), simStep, setBot, BOT, heightAt: (x, z) => heightAt(x, z), get region() { return region; }, G, S, scene, SMOKE, FIRE, gtao, buildings, sfx, audioInit, AU, enemies, vehicles, startMission, edgeTurn, mouse, ENV, damageBuilding, hitEnv, sheets, splash, spawnEnemy, killEnemy, MISSIONS, ARCADE, explode, V3, camera, renderer, composer, debris, get player() { return player; }, hurtVehicle, switchTo, bladeState };
