@@ -1,9 +1,10 @@
 // Contato Hostil — service worker: rede primeiro (sempre a versão mais nova), cache como reserva para jogar offline.
 // Arquivos do jogo entram no cache conforme são baixados na 1ª partida (17 MB: não baixa tudo de uma vez).
-const CACHE = 'contato-hostil-v1';
+const CACHE = 'contato-hostil-v2';
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './celular.js']))); });
 self.addEventListener('activate', e => e.waitUntil((async () => {
-  for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
+  // só os caches antigos DESTE jogo: no github.io todos os apps dividem o mesmo domínio e a mesma lista de caches
+  for (const k of await caches.keys()) if (k.startsWith('contato-hostil-') && k !== CACHE) await caches.delete(k);
   await self.clients.claim();
 })()));
 self.addEventListener('fetch', e => {

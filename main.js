@@ -2799,7 +2799,7 @@ function fabStep(dt) {
     o.fab += dt * (fabHangar(t) ? 1 : .5) * (t === 'A' && solo && FAB.emerg ? 2 : 1) * (o.fabPago ? 8 : 1) * (LANE.fort && t === 'B' ? 2 : 1); // fortaleza: a defesa fabrica em dobro
     if (t === 'A' && solo) { const s = Math.ceil((need - o.fab) / ((fabHangar(t) ? 1 : .5) * (FAB.emerg ? 2 : 1) * (o.fabPago ? 8 : 1))), tx = o.kind + s; if (tx !== FAB.last) { FAB.last = tx; FAB.cur = o; FAB.s = s; renderVehPanel(); if (player && !player.alive && !vehicles.some(v => v.alive)) showBanner((VEH_SHORT[o.kind] || '').toUpperCase() + ' PRONTO EM ' + Math.max(0, s)); } }
     if (o.fab < need) continue;
-    if (o.team && o.k) pilSpawn(o); else { const eu = o === player || (!player.alive && !vehicles.some(v => v.alive)), n = fabVeic(o); if (eu) { switchTo(n); hideBanner(); } radio(n.def.name + ' pronto na base' + (eu ? '.' : ': tecla ' + keyLabel(vehSlots().indexOf(n) + 1) + '.')); sfx('power', .6); FAB.cur = null; }
+    if (o.team && o.k) pilSpawn(o); else { const eu = o === player || (!player.alive && !vehicles.some(v => v.alive)), n = fabVeic(o); if (eu) { switchTo(n); hideBanner(); } radio(n.def.name + ' pronto na base' + (eu ? '.' : ': tecla ' + keyOf(n) + '.')); sfx('power', .6); FAB.cur = null; }
   }
 }
 // veículo novo no lugar do destruído (as luzes do velho saem e as do novo entram juntas: o número de luzes não muda)
@@ -3417,7 +3417,7 @@ function updateResources(dt) {
 function drawResources() {
   let el = $('resBar'); if (!el) { el = document.createElement('div'); el.id = 'resBar'; el.style.cssText = 'margin-top:6px;font-size:12px;line-height:1.5;opacity:.92'; const o = $('obj'); if (!o) return; o.appendChild(el); }
   const army = armyCount();
-  el.innerHTML = `<span style="color:#7dffa8;margin-right:9px">🪖 Exército ${army.ativos}/${army.total} em combate${army.espera ? ' · ' + army.espera + ' em espera' : ''}</span><span style="color:#ff8a7a">☠ Inimigos ${army.ini} (✈ ${army.ar} · ⛟ ${army.chao})</span><br><span style="color:#ffd27a;margin-right:9px">👷 Técnicos ${G.techs || 0}/${TECH_MAX}${JOBS.length ? ' · ' + JOBS.length + ' em serviço' : ''} <small>(B: contratar ${costTxt(TECH_COST)})</small></span><span style="color:#9fd8ff;margin-right:9px">🔧 T: tecnologias ${G.tech ? Object.keys(G.tech).length : 0}/${TECHS.length}${LANE.dip ? ' · J: alianças' : ''}</span>`;
+  el.innerHTML = `<span style="color:#7dffa8;margin-right:9px">🛡️ Exército ${army.ativos}/${army.total} em combate${army.espera ? ' · ' + army.espera + ' em espera' : ''}</span><span style="color:#ff8a7a">☠ Inimigos ${army.ini} (✈ ${army.ar} · ⛟ ${army.chao})</span><br><span style="color:#ffd27a;margin-right:9px">👷 Técnicos ${G.techs || 0}/${TECH_MAX}${JOBS.length ? ' · ' + JOBS.length + ' em serviço' : ''} <small>(B: contratar ${costTxt(TECH_COST)})</small></span><span style="color:#9fd8ff;margin-right:9px">🔧 T: tecnologias ${G.tech ? Object.keys(G.tech).length : 0}/${TECHS.length}${LANE.dip ? ' · J: alianças' : ''}</span>`;
   drawTopRes();
 }
 // 17/12: barra de recursos no topo da tela (estilo jogo de estratégia): ícone, nome e quantidade
@@ -3428,7 +3428,7 @@ function drawTopRes() {
   el.innerHTML = Object.keys(ic).map(k => { const v = Math.floor(G.res[k] || 0), low = k !== 'minerio' && v < 30, cap = resCap(k); return '<span data-res="' + k + '"' + (low ? ' class="low"' : '') + ' title="Clique: o disco coleta este primeiro">' + (pr ? '<em>' + (SUP_PRIO.indexOf(k) + 1) + 'º</em>' : '') + '<i>' + ic[k] + '</i><small>' + nm[k] + '</small><b>' + v + (cap < Infinity ? '<small>/' + cap + '</small>' : '') + '</b></span>'; }).join('')
     + (dm ? '<span data-disco="1" title="K: troca o modo do disco"><i>🛸</i><small>Disco</small><b>' + DISCO_MODOS[G.discoModo || 'coleta'] + ' <small>(K)</small></b></span>' : '')
     + (G.mission && G.mission.arcade ? '<span><small>No mapa: ' + Object.entries(ARC.left).map(([k, n]) => ic[k] + ' ' + n).join(' ') + '</small></span>' : '')
-    + '<span><i>🪖</i><small>Exército</small><b>' + armyCount().ativos + '</b></span>';
+    + '<span><i>🛡️</i><small>Exército</small><b>' + armyCount().ativos + '</b></span>';
   el.style.display = G.state === 'play' ? 'flex' : 'none';
 }
 function baseSupply(name) { let a = 0, n = 0; for (const b of buildings) if (b.name === name && tmB(b) === 'A') { n++; if (b.alive) a += Math.max(0, b.hp) / b.maxHp; } return n ? a / n : 1; }
@@ -4309,7 +4309,7 @@ function menuHit(at, b) {
 }
 // rodadas de teste: cada rodada uma estratégia; mede quanto tempo a base leva para cair e guarda o resultado
 const MENU_STRATS = {
-  apagar: { nome: 'Apagar as luzes', ordem: ['POSTES', 'Gerador', 'Radar'] },
+  apagar: { nome: 'Apagar as luzes', ordem: ['Gerador', 'Radar', 'POSTES'] }, // 20/12: quem apaga a base é o Gerador; poste vem por último
   foco: { nome: 'Foco no gerador', ordem: ['Gerador', 'Combustível', 'Arsenal', 'Radar', 'Centro de comando'] },
   defesas: { nome: 'Cegar a defesa', ordem: ['Radar', 'Centro de comando', 'Gerador'] },
   suprimentos: { nome: 'Cortar suprimentos', ordem: ['Combustível', 'Arsenal', 'Mineração', 'Hangar'] },
@@ -4321,10 +4321,10 @@ function poleTarget(o) { return { pos: V3(o.x, o.y + o.h * .8, o.z), vel: V3(), 
 function menuAiPick() {
   const alive = buildings.filter(b => b.alive && !b.civil && tmB(b) === 'A'); if (!alive.length) return null;
   const S1 = MENU_STRATS[MAI.strat] || MENU_STRATS.espalhado;
-  // em toda rodada o primeiro objetivo é apagar a base: derrubar os postes; depois segue a estratégia
-  { const ps = ENV.list.filter(o => o.type === 'pole' && o.alive && Math.hypot(o.x, o.z) < 250); if (ps.length && Math.random() < .8) return poleTarget(pick(ps)); } // só os postes da base (a torre de rádio da serra fica fora da câmera)
+  // 20/12 (pedido do Thales): poste não é crucial para a luz da base; vira alvo de vez em quando (~10%), o foco são as estruturas principais
+  { const ps = ENV.list.filter(o => o.type === 'pole' && o.alive && Math.hypot(o.x, o.z) < 250); if (ps.length && Math.random() < .1) return poleTarget(pick(ps)); } // só os postes da base (a torre de rádio da serra fica fora da câmera)
   for (const n of S1.ordem) {
-    if (n === 'POSTES') { const ps = ENV.list.filter(o => o.type === 'pole' && o.alive && Math.hypot(o.x, o.z) < 250); if (ps.length) return poleTarget(pick(ps)); continue; }
+    if (n === 'POSTES') { const ps = ENV.list.filter(o => o.type === 'pole' && o.alive && Math.hypot(o.x, o.z) < 250); if (ps.length && Math.random() < .3) return poleTarget(pick(ps)); continue; }
     const c = alive.filter(b => b.name === n); if (c.length) return Math.random() < .8 ? pick(c) : pick(alive); }
   return pick(alive);
 }
@@ -4730,12 +4730,21 @@ function damageEnemy(e, dmg, src) {
 // nave abatida: os brilhos (MeshBasic opaco) viram carcaça; troca o material de cada malha (o original é de todas as naves do tipo).
 // Transparente fica (disco do rotor). M.ruin já está compilado: nada recompila
 function enemyGlowOff(e) { if (e.mesh) e.mesh.traverse(o => { if (o.isMesh && o.material && o.material.isMeshBasicMaterial && !o.material.transparent && o.material !== BEAM_MAT) o.material = M.ruin; }); }
+// missão 1: o primeiro abate do jogador é comemorado e os seguintes mostram a contagem (só texto e som; não dá pontos)
+let abT = 0;
+function abateT1(e) {
+  if (!G.mission || G.mission.id !== 't1' || G.bot || NET.on || (e.lastSrc && e.lastSrc !== 'p' && e.lastSrc !== 'player')) return;
+  const o = objectives.find(q => q.type === 'kill'); if (!o) return; const n = Math.min(o.prog, o.n), um = !G.abate1; G.abate1 = true;
+  let el = $('abate'); if (!el) { el = document.createElement('div'); el.id = 'abate'; el.innerHTML = '<b></b><span></span>'; document.body.appendChild(el); }
+  el.firstChild.textContent = um ? 'PRIMEIRO ABATE!' : n + ' de ' + o.n; el.lastChild.textContent = n >= o.n ? 'Todos os drones destruídos' : um ? 'Faltam ' + (o.n - n) + ' drones' : 'Faltam ' + (o.n - n);
+  el.className = ''; void el.offsetWidth; el.className = um ? 'on um' : 'on'; sfx(um ? 'power' : 'beep', um ? 1 : .5); clearTimeout(abT); abT = setTimeout(() => { el.className = ''; }, um ? 2200 : 1000);
+}
 function killEnemy(e) {
   if (NET.host) { netKilled(e, 0); if (e.lastSrc !== 'lane' && e.lastSrc !== 'sup') { const k = e.lastSrc === 'net' ? e.lastSrcV : Rede.R.eu; NET.pl[k] = (NET.pl[k] || 0) + 1; } }
   const lane = e.lastSrc === 'lane'; // MOBA: abate de robô aliado ou torre da pista não dá pontos nem conta para o jogador
   if (!lane) { G.score += e.def.score; G.kills++; } if (lane) { } else if (e.lastSrc === 'sup') { G.supKills = (G.supKills || 0) + 1; if (G.ai && G.ai[e.lastSrcV]) G.ai[e.lastSrcV].kills++; } else if (e.lastSrc === 'net') { } else if (player && !G.bot) vstat(player.kind).kills++; else if (G.bot) G.botKills = (G.botKills || 0) + 1;
   if (e.convoy && G.convoyLeft > 0 && --G.convoyLeft === 0) { G.score += 1500; radio('Comboio inteiro destruído! +1500 pontos e um bônus.'); sfx('power', 1); spawnEnemy('power', { pos: e.pos.clone().setY(heightAt(e.pos.x, e.pos.z) + 8), ptype: pick(Object.keys(POWERS)) }); }
-  onKill(e); if (e.lane) mobaPaga(e, e.lastSrc, e.lastSrcV); if (TEAM.on && e.lane) dipKill(e.lastTeam, e.lane.team);
+  onKill(e); abateT1(e); if (e.lane) mobaPaga(e, e.lastSrc, e.lastSrcV); if (TEAM.on && e.lane) dipKill(e.lastTeam, e.lane.team);
   if (G.lock === e) { G.lock = null; G.locked = false; G.lockP = 0; }
   if (e.def.air && e.kind !== 'drone' && e.kind !== 'dropship') {
     e.dying = true; e.hostile = false; e.t = 0; e.spin = rand(-4, 4); enemyGlowOff(e);
@@ -6232,6 +6241,7 @@ function camDist(p) { return camera.position.distanceTo(p); }
 const VKEY = { turret: 1, aadrone: 1, tank: 2, heli: 3, saucer: 4, gaviao: 5, heavy: 6, hover: 7, bigfoot: 8, corisco: 9, jet: 10, drone: 10 };
 function vehKeys() { const K = {}, resto = []; for (const v of vehSlots()) { const k = VKEY[v.kind]; if (k && !K[k]) K[k] = v; else resto.push(v); }
   for (const v of resto) for (let k = 1; k <= VEH_MAX; k++) if (!K[k]) { K[k] = v; break; } return K; }
+const keyOf = v => { const K = vehKeys(); for (const k in K) if (K[k] === v) return keyLabel(+k); return '-'; }; // a tecla que realmente chama este veículo
 // teclas 1, 2, 3… 9, 0 = veículos da missão NA ORDEM da missão (sempre, de qualquer lugar). No máximo 10 (a tecla 0 é o 10º).
 const VEH_MAX = 10;
 const keyLabel = n => n % 10; // 10º veículo = tecla 0
@@ -6570,7 +6580,11 @@ function botStep(dt) {
   } else if (v.cls === 'heli') {
     // em combate o heli não fica parado: sobe para 45 m e faz "strafe" de um lado para o outro
     v.altT = st && st.alt ? clamp(st.alt, 15, 90) : 45; if (fight) keys[(BOT.t % 6) < 3 ? 'KeyA' : 'KeyD'] = true;
-    if (BOT.volta = v.hp < v.maxHp * (BOT.volta ? .9 : VIDA_BAIXA)) { const pad = padDe(v) || PADS.heli, pd = V3(pad[0], 0, pad[1]); if (Math.hypot(pd.x - v.pos.x, pd.z - v.pos.z) > 8) { keys.KeyW = true; aimAt = _bl.set(pd.x, v.pos.y - 6, pd.z); fight = false; } else v.altT = 0; } // volta para reparar
+    if (BOT.volta = v.hp < v.maxHp * (BOT.volta ? .9 : VIDA_BAIXA)) { const pad = padDe(v) || PADS.heli, pd = V3(pad[0], 0, pad[1]); const dp = Math.hypot(pd.x - v.pos.x, pd.z - v.pos.z), hs = Math.hypot(v.vel.x, v.vel.z); fight = false; keys.KeyA = keys.KeyD = false;
+      if (dp < 8 && hs < 4) BOT.pousa = true; else if (dp > 13) BOT.pousa = false; // chegou devagar: desce; se escorregar para longe, sobe e tenta de novo
+      if (BOT.pousa) { v.altT = 0; aimAt = null; } else { v.altT = dp < 70 ? 18 : 45; aimAt = _bl.set(pd.x, v.pos.y - 6, pd.z);
+        keys.KeyW = dp > 5 && Math.abs(angDiff(Math.atan2(pd.x - v.pos.x, pd.z - v.pos.z), v.aimYaw)) < 25 * DEG && hs < Math.max(3, Math.sqrt(dp * HELI.brake) * .7); } } // volta para reparar: alinha, freia conforme chega perto e pousa
+    else BOT.pousa = false;
   }
   if (v.cls === 'tank' && padDe(v) && !LW.on && (BOT.volta = v.hp < v.maxHp * (BOT.volta ? .9 : VIDA_BAIXA))) { const p = padDe(v); if (Math.hypot(p[0] - v.pos.x, p[1] - v.pos.z) > 6) { keys.KeyW = true; aimAt = rumoBase(v, _bl); aimAt.y = v.pos.y + 2; fight = false; } else keys.KeyW = false; } // vida muito baixa: volta ao pátio e espera
   else if (fight && st && (st.strafe || 0) > .35 && v.cls === 'tank' && !keys.KeyW) keys[(BOT.t % 5) < 2.5 ? 'KeyA' : 'KeyD'] = true; // você anda atirando: a IA também
@@ -7025,7 +7039,7 @@ function updatePlayer(dt) {
     const still = v.def.plane ? (v.onGround && v.spd < 3) : v.cls === 'heli' ? (v.pos.y - heliGround(v) < 1.5 && Math.hypot(v.vel.x, v.vel.z) < 2) : Math.abs(v.speed) < 1;
     if (dpad < (v.cls === 'heli' ? 11 : 9) && still) {
       const fuelK = baseSupply('Combustível'), ammoK = baseSupply('Arsenal');
-      G.rearm = true;
+      G.rearm = true; G.rearmNeed = v.hp < v.maxHp - .5 || (v.fuel !== undefined && v.fuel < .995) || v.def.weapons.some((w, i) => w.ammo !== undefined && v.ammo[i] < w.ammo); // 20/12: tudo cheio = sem aviso no meio da tela
       v.hp = Math.min(v.maxHp, v.hp + v.maxHp * .08 * dt); oficina(v, dt);
       const R0 = G.res || (resetResources(), G.res);
       if (ammoK > 0 && R0.municao > 0 && R0.energia > 0) v.def.weapons.forEach((w, i) => { if (w.ammo !== undefined && v.ammo[i] < w.ammo && !rackLim(v, i)) { v.reloadT[i] += dt * 4 * ammoK; R0.municao = Math.max(0, R0.municao - 3 * dt); } });
@@ -7535,8 +7549,9 @@ function updateCollisions(dt) {
       if (vn > 2) {
         const J = 1.3 * vn / (1 / ma + 1 / mb); a.vel.addScaledVector(n, -J / ma); b.vel.addScaledVector(n, J / mb);
         const E = impactEnergy(ma, mb, vn), dmg = E / J_PER_HP;
-        if (a.kind === 'drone') detonateDrone(a); else hurtEnemy(a, dmg);
-        if (b.kind === 'drone') { if (b.alive) detonateDrone(b); } else hurtEnemy(b, dmg);
+        const chefe = q => q.kind === 'dropship' || q.boss; // 20/12: a escolta raspando na matriz a derrubava sem passar pelo escudo (Colosso a 40 m/s = 689 de vida)
+        if (a.kind === 'drone') detonateDrone(a); else if (!chefe(a)) hurtEnemy(a, dmg);
+        if (b.kind === 'drone') { if (b.alive) detonateDrone(b); } else if (!chefe(b)) hurtEnemy(b, dmg);
         collisionFx(_c.copy(a.pos).addScaledVector(n, d * .5), E, n);
         if (!a.alive || a.dying) break;
       }
@@ -8714,7 +8729,7 @@ function mxMamDeliver(o) {
   v.pos.y = heightAt(v.pos.x, v.pos.z); v.vel.set(0, 0, 0);
   vehicles.push(v); if (G.tech && G.tech.blind) techArmor(v); applyVehLights(); renderVehPanel(); FLARES_DIRTY = true;
   MX.flag.mamute = G.time;
-  const key = keyLabel(vehSlots().indexOf(v) + 1);
+  const key = keyOf(v);
   radio(`Mamute entregue na base! Ele agora é seu: tecla ${key}. Os Ossari vêm com tudo atrás dele!`); sfx('power', 1);
 }
 function mxDrive(v, s, dt) { // tanque aliado na estrada: segue a pista (como os caminhões), com deslocamento lateral
@@ -8774,7 +8789,9 @@ function mxHoldStep(dt, o) {
   if (!MX.flag.move) { MX.flag.move = G.time; radio('Radar no morro! Segure a posição por ' + o.t + ' segundos.'); }
   const b = buildings.find(q => q.name === mv.bld);
   if (!b || !b.alive) { if (!G.ended) { G.failT = 2.5; G.failReason = 'O radar caiu antes do fim da contagem.'; G.ended = true; } return; }
-  if (b.lifted || Math.hypot(b.pos.x - MX.hill.x, b.pos.z - MX.hill.z) > (mv.r || 26) + 4) return; // tirou do morro: o relógio para
+  if (b.lifted || Math.hypot(b.pos.x - MX.hill.x, b.pos.z - MX.hill.z) > (mv.r || 26) + 4) { // tirou do morro: o relógio para
+    if (!b.lifted && !G.ended && !CARGO.falling.length && !vehicles.some(v => v.alive && v.kind === 'saucer')) { G.failT = 2.5; G.failReason = 'O Radar saiu do morro e o Disco foi destruído: ninguém mais o leva de volta.'; G.ended = true; } // sem isto a fase nunca terminava
+    return; }
   o.left -= dt;
   if (o.left <= 0) { o.left = 0; o.done = true; radio('Objetivo concluído: ' + o.label); sfx('beep'); }
 }
@@ -9281,7 +9298,7 @@ function markEl(i) {
   document.body.appendChild(el); return (MARKS[i] = el);
 }
 function updateMarks() {
-  let n = 0;
+  let n = 0; const usados = []; // 20/12: textos já postos neste quadro (dois prédios iguais lado a lado não empilham o nome)
   const show = (pos, rad, label, f, isVeh, wait, foe) => {
     _mk.copy(pos).project(camera); if (_mk.z > 1 || Math.abs(_mk.x) > 1.05 || Math.abs(_mk.y) > 1.05) return;
     const d = camera.position.distanceTo(pos); if (d < 6) return;
@@ -9295,6 +9312,8 @@ function updateMarks() {
     box.style.borderColor = col; box.style.boxShadow = '0 0 6px ' + (foe ? '#ff3a2a99' : isVeh ? '#1fd86a99' : '#2a7fff99');
     el.style.color = foe ? '#ffd6cf' : isVeh ? '#d4ffe2' : '#cfe6ff'; el.style.opacity = wait ? .55 : 1;
     el.children[1].textContent = label + (wait ? ' · em espera' : ' · ' + Math.ceil(f * 100) + '%');
+    const ty = y - px / 2 + (isVeh ? px : 0), cheio = usados.some(u => Math.abs(u[0] - x) < 78 && Math.abs(u[1] - ty) < 15);
+    el.children[1].style.visibility = el.children[2].style.visibility = cheio ? 'hidden' : ''; if (!cheio) usados.push([x, ty]);
     const bar = el.children[2].firstChild; bar.style.width = (f * 100) + '%'; bar.style.background = foe || f > .5 ? col : f > .25 ? '#ffc14a' : '#ff5a4a';
   };
   if (G.state === 'play') { coopMarks(show); mobaMarks(show); }
@@ -9788,8 +9807,8 @@ const MISSIONS = [
     hints: [{ t: 2, txt: 'A estrada aparece azul no radar; caminhões são os retângulos azuis. Fique uns 100 m à frente deles: quem para o comboio é o inimigo na estrada.' }] },
   { id: 't14', title: 'Caixa-Preta', vehicles: ['heli', 'saucer', 'tank', 'turret'], support: 'turret', remote: true, preset: 'Oceano noturno', heat: .65, dirs: 2, airDirs: 3, par: 360,
     mx: { crash: { dmin: 380, dmax: 560 } },
-    brief: 'Um cargueiro Ossari foi abatido a uns 450 m (fumaça preta no horizonte). A caixa-preta dele, com a luz vermelha piscando, tem as rotas da frota, e três contêineres de munição sobreviveram à queda. A carcaça está cercada: limpe a área e traga a caixa-preta e pelo menos 2 contêineres ao anel verde. A caixa-preta é leve, mas frágil. Torreta = 1, Tanque = 2, Helicóptero = 3, Disco = 4.',
-    objectives: [{ type: 'cargo', what: 'caixapreta', n: 1, label: 'Recupere a caixa-preta' }, { type: 'cargo', what: 'conteiner', n: 2, label: 'Traga 2 contêineres de munição' }, { type: 'protect', min: .3, label: 'Mantenha a base acima de 30%' }],
+    brief: 'Um cargueiro Ossari foi abatido a uns 450 m (fumaça preta no horizonte). A caixa-preta dele, com a luz vermelha piscando, tem as rotas da frota, e três contêineres (dois de munição e um de combustível) sobreviveram à queda. A carcaça está cercada: limpe a área e traga a caixa-preta e pelo menos 2 contêineres ao anel verde. A caixa-preta é leve, mas frágil. Torreta = 1, Tanque = 2, Helicóptero = 3, Disco = 4.',
+    objectives: [{ type: 'cargo', what: 'caixapreta', n: 1, label: 'Recupere a caixa-preta' }, { type: 'cargo', what: 'conteiner', n: 2, label: 'Traga 2 dos 3 contêineres' }, { type: 'protect', min: .3, label: 'Mantenha a base acima de 30%' }],
     waves: [{ at: 2, spawn: { buggy: 3, crawler: 3 }, near: 'site', msg: 'Rastejadores guardando a carcaça!' },
       { at: 50, spawn: { fighter: 4, drone: { n: 4, far: true } }, msg: 'Caças vindo buscar a caixa-preta!' },
       { at: 'clear', delay: 10, after: 70, spawn: { crawler: 3, buggy: 3, saucer: 1 }, near: 'site', msg: 'Reforço Ossari na carcaça, com um disco!' },
@@ -9844,15 +9863,15 @@ const MISSIONS = [
   { id: 't20', title: 'Corisco nas Trilhas', vehicles: ['corisco', 'bigfoot', 'hover', 'heavy', 'tank', 'heli', 'saucer', 'turret'], support: 'turret', remote: true, par: 240, preset: 'Savana em faixas', heat: .6, dirs: 3, airDirs: 1,
     brief: 'O Buggy Corisco é leve e rápido: derrapa nas curvas (Espaço puxa o freio de mão), pula as rampas de sucata e atravessa os rios. A metralhadora giratória limpa a infantaria mecânica e as bolas de energia fazem curva fechada atrás dos alvos. Cace as colunas nos três vales antes que cheguem à base. Torreta = 1, Tanque = 2, Helicóptero = 3, Disco = 4, Mamute = 6, Aerodeslizador = 7, Bigfoot = 8, Buggy = 9.',
     objectives: [{ type: 'waves', label: 'Pare as colunas (3 ondas)' }, { type: 'protect', min: .4, label: 'Mantenha a base acima de 40%' }],
-    waves: [{ at: 5, spawn: { buggy: 8, crawler: 5 }, msg: 'Saqueadores e rastejadores nos três vales! Tecla 1 = Buggy Corisco.' },
+    waves: [{ at: 5, spawn: { buggy: 8, crawler: 5 }, msg: 'Saqueadores e rastejadores nos três vales! Tecla 9 = Buggy Corisco.' },
       { at: 'clear', delay: 5, spawn: { buggy: 9, crawler: 7, drone: { n: 6, far: true } } },
       { at: 'clear', delay: 5, spawn: { crawler: 10, buggy: 10, fighter: 4 }, armored: true, msg: 'Coluna blindada! Use as bolas de energia.' }],
     hints: [{ t: 2, txt: 'Buggy: entre na curva, puxe o Espaço e solte; ele gira derrapando. Clique direito = bolas de energia perseguidoras.' }] },
 
   { id: 't21', title: 'Asas Capturadas', vehicles: ['jet', 'corisco', 'bigfoot', 'hover', 'heavy', 'tank', 'heli', 'saucer', 'turret'], support: 'turret', remote: true, par: 260, preset: 'Savana em faixas', heat: .9, dirs: 2, airDirs: 3,
-    brief: 'Os engenheiros religaram um caça Lâmina abatido. Ele é rápido e frágil: passe pelos bombardeiros, atire e saia. Tecla 1 = caça; os outros 8 veículos estão no painel (Tab).',
+    brief: 'Os engenheiros religaram um caça Lâmina abatido. Ele é rápido e frágil: passe pelos bombardeiros, atire e saia. Tecla 0 = caça capturado; os outros veículos estão no painel (Tab).',
     objectives: [{ type: 'waves', label: 'Intercepte as três esquadrilhas' }, { type: 'protect', min: .35, label: 'Mantenha a base acima de 35%' }],
-    waves: [{ at: 4, spawn: { fighter: 10, bomber: 2 }, msg: 'Esquadrilha a caminho! Teste o caça capturado (1).' },
+    waves: [{ at: 4, spawn: { fighter: 10, bomber: 2 }, msg: 'Esquadrilha a caminho! Teste o caça capturado (0).' },
       { at: 'clear', delay: 5, spawn: { fighter: 12, bomber: 3, saucer: 1, drone: { n: 8, far: true } }, msg: 'Disco Ossari na esquadrilha: cuidado com os raios!' },
       { at: 'clear', delay: 5, spawn: { fighter: 14, bomber: 4, buggy: 5 }, armored: true, msg: 'Esquadrilha blindada!' }],
     hints: [{ t: 2, txt: 'Caça: W acelera, Shift turbo; o nariz segue a mira. Ele não para no ar como o helicóptero.' }] },
@@ -9964,7 +9983,7 @@ function startMission(m, arcadeVeh) {
   waveIdx = 0; waveDelay = 0; hintIdx = 0;
   G.zoom = 1; G.sel = null; G.locked = false; G.lockP = 0; G.holding = false; G.autoAim = false; G.autoTgt = null; G.camInit = false; G.guide = false; G.eDmg = 1; G.eRate = 1; G.convoyLeft = 0; skyFade = null;
   $('guide').style.display = 'none';
-  Object.assign(G, { warnStep: 0, botKills: 0, vs: {}, ai: {}, ff: {}, supKills: 0, curSrc: null, state: 'play', paused: false, time: 0, score: 0, kills: 0, shots: 0, hits: 0, lock: null, failT: 0, winT: 0, dmgFlash: 0, wave: 0, alarmT: 0, ended: false });
+  Object.assign(G, { abate1: false, warnStep: 0, botKills: 0, vs: {}, ai: {}, ff: {}, supKills: 0, curSrc: null, state: 'play', paused: false, time: 0, score: 0, kills: 0, shots: 0, hits: 0, lock: null, failT: 0, winT: 0, dmgFlash: 0, wave: 0, alarmT: 0, ended: false });
   if (m.arcade) G.mission = Object.assign({}, m, { vehicles: list });
   camera.position.copy(player.pos).add(_a.set(0, 10, -20));
   showScreen(null); $('hud').classList.remove('hidden');
@@ -10157,10 +10176,18 @@ function armParked(v) {
 }
 const _aw = new THREE.Vector3(), _av = new THREE.Vector3();
 function slotWorld(s, out) { return s.m.getWorldPosition(out); }
+// 20/12: contorna o prédio em vez de atravessar: desliza pela borda, sempre para o mesmo lado até sair dele (h guarda o lado)
+function desviaPredios(p, tx, tz, dx, dz, st, h, folga) {
+  for (const b of buildings) { if (!b.alive || b.lifted) continue;
+    const ex = p.x - b.pos.x, ez = p.z - b.pos.z, r = b.radius + folga, e = Math.hypot(ex, ez); if (e >= r || e < 1e-3 || Math.hypot(tx - b.pos.x, tz - b.pos.z) < r) continue;
+    const nx = ex / e, nz = ez / e; if (!h.desv || h.desv.b !== b) h.desv = { b, s: (nx * dz - nz * dx) > 0 ? -1 : 1 }; const s = h.desv.s; p.x = b.pos.x + nx * r - nz * s * st; p.z = b.pos.z + nz * r + nx * s * st; }
+}
 function walkTo(w, tx, tz, sp, dt, mode) {
   const dx = tx - w.pos.x, dz = tz - w.pos.z, d = Math.hypot(dx, dz);
   if (d < .12) { w.mode = mode === 'empurra' ? 'parado' : mode === 'carrega' ? 'pega' : 'parado'; return true; }
-  const st = Math.min(d, sp * dt); w.pos.x += dx / d * st; w.pos.z += dz / d * st; w.pos.y = Math.max(heightAt(w.pos.x, w.pos.z), region.water);
+  const st = Math.min(d, sp * dt); w.pos.x += dx / d * st; w.pos.z += dz / d * st;
+  desviaPredios(w.pos, tx, tz, dx, dz, st, w, .7);
+  w.pos.y = Math.max(heightAt(w.pos.x, w.pos.z), region.water);
   w.yaw += clamp(angDiff(Math.atan2(dx, dz), w.yaw), -6 * dt, 6 * dt); w.ph += st * (mode === 'corre' ? 2.6 : 3.4); w.mode = mode; return false;
 }
 function armStep(dt) {
@@ -10171,7 +10198,8 @@ function armStep(dt) {
   if (need && !v.recAv && v.alive && v.ammo[v.rack.wi] < 1 && !armParked(v)) { v.recAv = true; radio('Sem mísseis! Pare ' + (v.def.plane ? 'na pista' : v.cls === 'heli' ? 'no heliponto' : 'no pátio') + ' da base: os operários do Arsenal recarregam.'); } // 1 aviso por veículo e missão
   if (!J && need && armParked(v)) ARMR.job = { v, ph: 'ida', R: v.rack.R };
   const job = ARMR.job;
-  if (job && (job.v !== player || !armParked(job.v)) && job.ph !== 'volta') { job.ph = 'volta'; for (const w of ARMR.crew) { if (w.slot) { w.slot.res = false; w.slot = null; } if (w.held) { w.held.removeFromParent(); w.held = null; } } }
+  const quebrou = job && job.v.wOff && job.v.wOff[job.v.rack.wi]; // o lançador quebrou com a equipe trabalhando: ela volta com o carrinho
+  if (job && (job.v !== player || !armParked(job.v) || quebrou) && job.ph !== 'volta') { job.ph = 'volta'; for (const w of ARMR.crew) { if (w.slot) { w.slot.res = false; w.slot = null; } if (w.held) { w.held.removeFromParent(); w.held = null; } } }
   ARMR.msg = '';
   if (job) {
     const tv = job.v, R = job.R;
@@ -10184,7 +10212,7 @@ function armStep(dt) {
     if (job.ph === 'ida' || job.ph === 'volta' || job.ph === 'refaz') {
       const goal = job.ph === 'ida' ? job.spot : ARMR.home.clone().add(new THREE.Vector3(4, 0, 0));
       const dx = goal.x - C.position.x, dz = goal.z - C.position.z, d = Math.hypot(dx, dz), cy = Math.atan2(dx, dz);
-      if (d > .3) { const st = Math.min(d, (d > 20 ? 4.2 : 2.4) * dt); C.position.x += dx / d * st; C.position.z += dz / d * st; C.rotation.y += clamp(angDiff(cy, C.rotation.y), -2 * dt, 2 * dt); }
+      if (d > .3) { const st = Math.min(d, (d > 20 ? 4.2 : 2.4) * dt); C.position.x += dx / d * st; C.position.z += dz / d * st; desviaPredios(C.position, goal.x, goal.z, dx, dz, st, C.userData, 2.2); C.rotation.y += clamp(angDiff(cy, C.rotation.y), -2 * dt, 2 * dt); }
       C.position.y = Math.max(heightAt(C.position.x, C.position.z), region.water);
       // A empurra pela barra (atrás do carrinho); B e C andam ao lado
       const bx = C.position.x - Math.sin(C.rotation.y) * 2.05, bz = C.position.z - Math.cos(C.rotation.y) * 2.05;
@@ -10256,7 +10284,7 @@ function compileAll() {
   const g = new THREE.Group(); g.visible = false; // invisível: o compile do three percorre tudo (luzes só as visíveis); o desenho não
   const mats = new Set([PMAT.bullet, PMAT.bulletE, PMAT.shell, PMAT.missile, PMAT.plasma, PMAT.lob, PMAT.bomb, FB_MAT, AIB_MAT, TRACTOR_MAT, SONIC_MAT, M.ruin, M.rock]);
   for (const k in TEMPL) { const t = TEMPL[k].clone(); g.add(t);
-    t.traverse(o => { if (o.isMesh && o.material) for (const m of [].concat(o.material)) if (m.color) mats.add(m.clone()); }); } // armorUp clona o material
+    t.traverse(o => { if (o.isMesh && o.material) for (const m of [].concat(o.material)) if (m.color) mats.add(cloneMat(m)); }); } // armorUp usa cloneMat (20/12): aquece o mesmo programa que a onda blindada vai usar
   for (const m of mats) if (m && m.isMaterial) g.add(warmObj(m));
   // material de malha instanciada que aparece também numa peça comum (árvore caindo, destroço…): a variante sem instância
   // é outro programa (congelava ~1,2 s na 1ª vez)
@@ -10278,7 +10306,7 @@ function preloadMission() {
   // espera a tela de carregamento aparecer, então compila tudo de uma vez (compileAsync às vezes não terminava)
   requestAnimationFrame(() => setTimeout(() => {
     if (tok !== G.loadTok) return;
-    try { compileAll(); composer.render(); } catch (e) { console.warn('compileAll', e); } // shaders de tudo + 1º quadro (pós + sombras) atrás da tela
+    const t0 = performance.now(); try { compileAll(); composer.render(); } catch (e) { console.warn('compileAll', e); } G.cargaMs = Math.round(performance.now() - t0); // 20/12: medida do carregamento (programas + 1º quadro) // shaders de tudo + 1º quadro (pós + sombras) atrás da tela
     requestAnimationFrame(done);
   }, 30));
 }
@@ -10406,12 +10434,15 @@ function spawnWave(w) {
   if (w.armored) for (const e of enemies.slice(-Object.values(w.spawn).reduce((s, n) => s + (n.n || n), 0))) armorUp(e);
   if (MX && MX.on) mxWave(w, enemies.slice(n0)); // posição (perto do local/estrada/torre), tarefa e comboios de coletores
 }
+const ARMOR_MAT = new WeakMap(); // material original → versão escura
 // variante blindada (ideia do Incoming): vida ×2, metade da velocidade, casco escurecido e um pouco maior
 function armorUp(e) {
   if (!e.alive || e.armored || e.kind === 'power') return;
   e.armored = true; e.hp *= 2; e.maxHp *= 2; e.vel.multiplyScalar(.5); e.slow = .5;
   e.mesh.scale.multiplyScalar(1.15);
-  e.mesh.traverse(o => { if (o.isMesh && o.material && o.material.color) { o.material = o.material.clone(); o.material.color.multiplyScalar(.55); } });
+  // um só material escuro por original, com cloneMat: o clone comum virava programa novo e travava o jogo quando a onda blindada chegava (missões 20 e 21)
+  const esc = m => { if (!m || !m.color) return m; let c = ARMOR_MAT.get(m); if (!c) { c = cloneMat(m); c.color.multiplyScalar(.55); c.userData = Object.assign({}, c.userData, { shared: true }); ARMOR_MAT.set(m, c); } return c; };
+  e.mesh.traverse(o => { if (o.isMesh && o.material) o.material = Array.isArray(o.material) ? o.material.map(esc) : esc(o.material); });
 }
 function arcadeWave() {
   G.wave++;
@@ -10593,6 +10624,8 @@ function endMission(win) {
   if (tierRes) rows.push(...tierRes.rows);
   $('resultStats').innerHTML = rows.map(r => `<span>${r[0]}</span><b>${r[1]}</b>`).join('');
   const LN = m.arcade ? [] : campList(m), idx = LN.indexOf(m);
+  if (LN[idx + 1]) { const nx = LN[idx + 1], antes = new Set(LN.slice(0, idx + 1).flatMap(q => q.vehicles)), nv = nx.vehicles.filter(k => !antes.has(k)).map(k => VEH[k].name); // mostra o que vem
+    $('btnNext').textContent = 'Próxima missão: ' + nx.title; if (nv.length) { const s = document.createElement('small'); s.textContent = (nv.length > 1 ? 'Veículos novos: ' : 'Veículo novo: ') + nv.join(', '); $('btnNext').appendChild(s); } }
   $('btnNext').classList.toggle('hidden', NET.on || !(win && idx >= 0 && idx < LN.length - 1));
   $('btnRetry').classList.toggle('hidden', NET.on); $('btnResMenu').textContent = NET.on ? 'Voltar para a sala' : 'Menu principal';
   if (NET.on) { $('resTitle').textContent = NET.modo === 'coop' ? (win ? 'Missão cumprida' : 'Missão fracassada') : win ? 'Vitória' : 'Derrota'; $('resText').textContent = win ? (NET.modo === 'coop' ? 'Trabalho em equipe registrado pelo comando.' : 'A base inimiga caiu.') : G.failReason || 'A sua base caiu.';
@@ -10704,7 +10737,7 @@ function updateHud(dt) {
     msg = v.rotorDead ? 'HÉLICE DESTRUÍDA · o helicóptero não voa mais' : 'HÉLICE DANIFICADA · ' + Math.round(v.rotorHp * 100) + '%' + (nb ? ' · ' + nb + (nb > 1 ? ' PÁS QUEBRADAS' : ' PÁ QUEBRADA') + ' — POUSE' : ''); bad = true; }
   if (G.altFlash > 0) G.altFlash -= dt;
   if (ARMR.msg && !msg) msg = ARMR.msg;
-  if (G.rearm && !msg) { const k = G.supplyK || [1, 1];
+  if (G.rearm && G.rearmNeed && !msg) { const k = G.supplyK || [1, 1];
     msg = (k[1] > 0 ? 'REARMANDO' : 'SEM MUNIÇÃO NA BASE') + ' · ' + (k[0] > 0 ? 'ABASTECENDO ' + Math.round((v.fuel ?? 1) * 100) + '%' : 'SEM COMBUSTÍVEL NA BASE') + ' · REPARO ' + Math.round(v.hp / v.maxHp * 100) + '%'; }
   if (G.autoAim && G.autoTgt && !msg) msg = 'MIRA AUTOMÁTICA · ' + G.autoTgt.def.name;
   if (G.zoom > 1 && !msg) msg = 'ZOOM ' + G.zoom + '×';
@@ -11105,7 +11138,14 @@ function toggleGfx(force) {
 // ============================================================ telas
 const SCREENS = ['sSalas', 'sSala', 'sMenu', 'sCampaign', 'sArcade', 'sMoba', 'sBrief', 'sPause', 'sResult', 'sHelp'];
 let helpBack = 'sMenu';
-function showScreen(id) { for (const s of SCREENS) $(s).classList.toggle('hidden', s !== id); if (id) $('pauseHint').style.display = 'none'; }
+// próxima missão: a 1ª não concluída da campanha principal e, com ela terminada, a do treinamento antidrone
+function proxMissao() { for (const C of CAMPS) { const m = MISSIONS.find(x => x.cat === C.cat && !prog.done[x.id]); if (m) return m; } return null; }
+function menuProg() {
+  const L = MISSIONS.filter(x => !x.cat), n = L.filter(m => prog.done[m.id]).length, m = proxMissao(), b = $('btnCont'); b.classList.toggle('hidden', !m);
+  if (m) { const i = campList(m).indexOf(m) + 1; b.firstChild.textContent = n || m.cat ? 'Continuar' : 'Começar'; b.querySelector('small').textContent = (m.cat ? 'Treinamento antidrone · ' : '') + 'Missão ' + i + ': ' + m.title; }
+  $('menuProg').textContent = n + ' de ' + L.length + ' missões concluídas';
+}
+function showScreen(id) { if (id === 'sMenu') menuProg(); for (const s of SCREENS) $(s).classList.toggle('hidden', s !== id); if (id) $('pauseHint').style.display = 'none'; }
 function pauseGame() {
   if (G.state !== 'play') return;
   G.paused = true; mouse.b0 = mouse.b2 = false; G.holding = false; if (player) player.secHeld = false;
@@ -11120,7 +11160,7 @@ function resumeGame() {
 const CAMPS = [{ cat: undefined, name: 'Campanha 1 · Defesa da Pico-7' }, { cat: 'drone', name: 'Campanha 2 · Treinamento Antidrone 2026' }];
 const campList = m => MISSIONS.filter(x => x.cat === m.cat);
 function renderCampaign() {
-  const list = $('campList'); list.innerHTML = '';
+  const list = $('campList'), prox = proxMissao(); list.innerHTML = '';
   REGIONS.forEach((R, ri) => {
     const d = document.createElement('div'); d.className = 'region' + (R.locked ? ' lock' : '');
     const h = document.createElement('h3'); h.textContent = 'Região ' + (ri + 1) + ': ' + R.name; d.appendChild(h);
@@ -11132,7 +11172,7 @@ function renderCampaign() {
       const done = !!prog.done[m.id], avail = mi === 0 || !!prog.done[L[mi - 1].id] || (!!prog.free && !C.cat);
       const b = document.createElement('button'); b.className = 'btn mis'; b.disabled = !avail;
       const n = document.createElement('span'); n.textContent = (mi + 1) + '. ' + m.title + ' · ' + (m.vehicles.length > 5 ? m.vehicles.length + ' veículos' : m.vehicles.map(k => VEH[k].name.split(' ')[0]).join(', '));
-      const s = document.createElement('span'); s.className = 'st ' + (done ? 'ok' : avail ? '' : 'lock'); s.textContent = (done ? 'Concluída' : avail ? 'Disponível' : 'Bloqueada') + tierTag(m.id);
+      const s = document.createElement('span'); s.className = 'st ' + (done ? 'ok' : avail ? '' : 'lock'); s.textContent = (done ? 'Concluída' : m === prox ? 'Próxima' : avail ? 'Disponível' : 'Bloqueada') + tierTag(m.id); if (m === prox) b.classList.add('prox');
       b.append(n, s); b.onclick = () => openBrief(m); d.appendChild(b);
       });
     }
@@ -11156,7 +11196,7 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-go],[data-act],[data-arcade],[data-moba]'); if (!t) return;
   if (t.dataset.moba) { audioInit(); startMission({ 4: MOBA_ALI, 3: MOBA_TRI, 2: MOBA_DUO, 5: MOBA_FORT }[t.dataset.moba] || MOBA_TEST); lockPointer(); return; } // MOBA (fase de testes ou alianças) direto do menu
   audioInit();
-  if (t.dataset.go) { if (t.dataset.go === 'sCampaign') renderCampaign(); if (t.dataset.go === 'sArcade') $('arcadeBest').textContent = 'Recorde: ' + store.get('ch_arcade', 0) + ' pontos'; if (t.dataset.go === 'sHelp') helpBack = G.state === 'play' ? 'sPause' : 'sMenu'; showScreen(t.dataset.go); }
+  if (t.dataset.go) { if (t.dataset.go === 'sCampaign') renderCampaign(); if (t.dataset.go === 'sArcade') $('arcadeBest').textContent = 'Recorde: ' + store.get('ch_arcade', 0) + ' pontos'; if (t.dataset.go === 'sHelp') helpBack = G.state === 'play' ? 'sPause' : 'sMenu'; showScreen(t.dataset.go); if (t.dataset.go === 'sCampaign') { const p = document.querySelector('#campList .prox'); if (p) p.scrollIntoView({ block: 'center' }); } }
   if (t.dataset.act === 'gfx') toggleGfx(true);
   if (t.dataset.act === 'ctrl') { S.ctrl = easy() ? 'Clássico' : 'Fácil'; store.set('ch_gfx8', S); syncCtrlUi(); try { refreshGui(); } catch (err) { } }
   if (t.dataset.arcade) { startMission(ARCADE, t.dataset.arcade); lockPointer(); }
@@ -11172,6 +11212,8 @@ function syncCtrlUi() {
 }
 document.querySelectorAll('#ctrlSeg [data-ctrl]').forEach(x => x.onclick = () => { S.ctrl = x.dataset.ctrl; store.set('ch_gfx8', S); syncCtrlUi(); try { refreshGui(); } catch (err) { } });
 syncCtrlUi();
+$('btnCont').onclick = () => { const m = proxMissao(); if (m) { audioInit(); renderCampaign(); openBrief(m); } };
+menuProg();
 $('btnStart').onclick = () => { startMission(briefMission); lockPointer(); };
 $('btnResume').onclick = () => resumeGame();
 $('btnRestart').onclick = () => NET.on ? radio('No multijogador a partida recomeça pela sala.') : G.mission.arcade ? startMission(ARCADE, G.arcadeVeh) : startMission(MISSIONS.find(m => m.id === G.mission.id) || G.mission); // MOBA não está na lista de missões
@@ -12363,7 +12405,7 @@ function netRoom() {
 buildWorld(REGIONS[0]);
 applyGfx();
 resize();
-$('loading').remove();
+$('loading').remove(); if (window.CH_PRONTO) CH_PRONTO();
 frame();
 function simStep(n, dt = 1 / 30) { for (let i = 0; i < n; i++) { updatePlayer(dt); for (const e of enemies.slice()) updateEnemy(e, e.slow ? dt * e.slow : dt); updateProjectiles(dt); updateCollisions(dt); updateMission(dt); updateWear(dt); updateCamera(dt); computeAim(dt); updateFx(dt); SMOKE.update(dt); FIRE.update(dt); updateLights(dt); if (INF.units.length && G.state === 'play') updateInfantry(dt); } }
 upgradeTextures();
