@@ -33,30 +33,123 @@
   }
   if (!ON) return;
 
-  // ---------- gráficos leves no celular (main.js não muda: usa a config salva e o objeto de depuração window.__CH)
-  // 1) antes do jogo carregar: na 1ª vez em tela de toque, grava no 'ch_gfx8' as opções que sobrevivem à troca de
-  //    clima de cada missão (KEEP_KEYS): sem texturas PBR grandes (economiza dados), menos partículas, ajuste automático ligado.
-  // 2) em cada partida: limita resolução, AO e sombras caras, que o clima da missão religa.
-  // Desligar: abrir com ?leve=0 (fica salvo). Religar: ?leve=1.
-  const lk = qs.get('leve'); if (lk === '0' || lk === '1') try { localStorage.setItem('ch_cel_leve', lk); } catch (e) { }
-  let LEVE = true; try { LEVE = localStorage.getItem('ch_cel_leve') !== '0'; } catch (e) { }
-  if (LEVE) try {
+  // ---------- qualidade no celular (main.js não muda: usa a config salva e o objeto de depuração window.__CH)
+  // Três níveis, escolhidos pelo aparelho e corrigidos pelo FPS medido na partida. O jogador troca em Pausa > Opções.
+  // Cada nível é um TETO sobre a luz da missão. Os quatro itens de sombra ficam desligados em todos os níveis de propósito:
+  // mudar o número de luzes com sombra no meio da partida recompila todos os shaders (engasgo longo).
+  // Desligar tudo isto: abrir com ?leve=0 (fica salvo). Religar: ?leve=1.
+  const ler = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } };
+  const gravar = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } };
+  const lk = qs.get('leve'); if (lk === '0' || lk === '1') gravar('ch_cel_leve', lk);
+  const LEVE = ler('ch_cel_leve') !== '0';
+  if (LEVE) try { // 1ª vez em tela de toque: sem texturas PBR grandes (economiza dados) e com o ajuste automático do jogo ligado
     if (!localStorage.getItem('ch_cel_q1')) {
       const g = JSON.parse(localStorage.getItem('ch_gfx8') || '{}');
-      Object.assign(g, { pbr: false, particles: Math.min(g.particles ?? 1, .6), autoQ: true });
+      Object.assign(g, { pbr: false, autoQ: true });
       localStorage.setItem('ch_gfx8', JSON.stringify(g)); localStorage.setItem('ch_cel_q1', '1');
     }
   } catch (e) { }
-  const CAP = { resolution: .75, ao: false, colorShadows: false, lampShadows: false, headShadows: false, towerShadows: false, shadowRes: 1024 };
-  function capGfx() { // chamado a cada quadro em partida; só mexe (e reaplica) quando o clima da missão religou algo caro
-    const CH = window.__CH; if (!LEVE || !CH || !CH.S || !CH.applyGfx) return false;
-    const S = CH.S; let mud = false;
-    if (S.resolution > CAP.resolution) { S.resolution = CAP.resolution; mud = true; }
-    if (S.shadowRes > CAP.shadowRes) { S.shadowRes = CAP.shadowRes; mud = true; }
-    for (const k of ['ao', 'colorShadows', 'lampShadows', 'headShadows', 'towerShadows']) if (S[k]) { S[k] = false; mud = true; }
-    if (mud) try { CH.applyGfx(); } catch (e) { }
-    return mud;
+  const SEM = { ao: false, colorShadows: false, lampShadows: false, headShadows: false, towerShadows: false };
+  const NIVEIS = {
+    leve: { nome: 'Leve', resolution: .5, shadowRes: 512, particles: .35, bloom: false, ...SEM },
+    media: { nome: 'Média', resolution: .75, shadowRes: 1024, particles: .6, bloom: true, ...SEM },
+    bonita: { nome: 'Bonita', resolution: 1, shadowRes: 2048, particles: 1, bloom: true, ...SEM },
+  };
+  const ORDEM = ['leve', 'media', 'bonita'];
+  // palpite pelo aparelho: memória e núcleos dizem pouco sobre 3D (há celular de 8 GB com vídeo fraco), então o nome do chip de vídeo decide
+  function nivelPeloAparelho(mem, nucleos, gpu) {
+    gpu = gpu || '';
+    if ((mem && mem <= 3) || (nucleos && nucleos <= 4 && !/Apple/i.test(gpu))) return 'leve';
+    const ad = /Adreno[^0-9]*(\d{3})/i.exec(gpu), a = ad ? +ad[1] : 0;
+    if (a && (a < 612 || a === 702)) return 'leve';
+    if (/Mali-(T|4|G31|G51|G52)|PowerVR Rogue/i.test(gpu)) return 'leve';
+    const forte = a >= 730 || /Immortalis|Mali-G(7(1[05]|2\d)|1-)|Xclipse 9/i.test(gpu);
+    return forte && (!mem || mem >= 6) ? 'bonita' : 'media';
   }
+  function nomeGpu() {
+    try {
+      const gl = document.createElement('canvas').getContext('webgl'); if (!gl) return '';
+      const x = gl.getExtension('WEBGL_debug_renderer_info'), n = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
+      const l = gl.getExtension('WEBGL_lose_context'); if (l) l.loseContext();
+      return n;
+    } catch (e) { return ''; }
+  }
+  const escolha = () => { const v = ler('ch_cel_nivel', 'auto'); return NIVEIS[v] ? v : 'auto'; }; // 'auto' ou um nível fixo
+  let nivelAuto = ler('ch_cel_auto'); // último nível que rodou bem neste aparelho
+  if (!NIVEIS[nivelAuto]) nivelAuto = nivelPeloAparelho(navigator.deviceMemory, navigator.hardwareConcurrency, nomeGpu());
+  let nivel = escolha() === 'auto' ? nivelAuto : escolha();
+
+  // O teto entra nas próprias propriedades da config do jogo (S). Assim a missão já carrega com ele, e os shaders
+  // pré-compilados na tela de carregamento servem para a partida.
+  const cru = { resolution: 1, shadowRes: 2048, particles: 1, bloom: true }; // o que a missão pediu, antes do teto
+  let ligado = false;
+  function ligaTeto() {
+    const CH = window.__CH; if (!LEVE || ligado || !CH || !CH.S || !CH.applyGfx) return; ligado = true;
+    const S = CH.S;
+    for (const k of Object.keys(NIVEIS.media)) {
+      if (k === 'nome') continue; if (!(k in cru)) cru[k] = S[k];
+      Object.defineProperty(S, k, {
+        enumerable: true, configurable: true,
+        set(v) { if (v !== S[k]) cru[k] = v; }, // o jogo relê e regrava alguns itens a cada missão: o valor já limitado não pode virar o pedido
+        get() { const t = NIVEIS[nivel][k]; return typeof t === 'number' ? Math.min(+cru[k], t) : cru[k] && t; },
+      });
+    }
+    try { CH.applyGfx(); } catch (e) { }
+  }
+  function mudaNivel(n) {
+    if (n === nivel) return; nivel = n;
+    try { window.__CH.applyGfx(); } catch (e) { }
+  }
+  function escolhe(v) { // botão da pausa; voltar para Automática esquece o aprendido e recomeça do palpite
+    gravar('ch_cel_nivel', v === 'auto' ? null : v);
+    if (v === 'auto') { gravar('ch_cel_auto', null); nivelAuto = nivelPeloAparelho(navigator.deviceMemory, navigator.hardwareConcurrency, nomeGpu()); }
+    LENTO.t = LENTO.n = 0; mudaNivel(v === 'auto' ? nivelAuto : v); pintaOpcao();
+  }
+  // Automática: o jogo primeiro baixa a própria resolução; se mesmo assim ficar 10 s seguidos abaixo de 28 FPS, desce um nível e lembra.
+  // Só desce: subir sozinho faria a imagem ficar trocando.
+  const LENTO = { t: 0, n: 0, espera: 15000 };
+  function vigiaFps(dt) {
+    if (!LEVE || escolha() !== 'auto' || nivel === 'leve' || dt > 1000) return; // salto grande = carregando ou voltou de outro app
+    if (LENTO.espera > 0) { LENTO.espera -= dt; return; }
+    LENTO.t += dt; LENTO.n++;
+    if (LENTO.t < 10000) return;
+    const fps = LENTO.n * 1000 / LENTO.t; LENTO.t = LENTO.n = 0;
+    if (fps >= 28) return;
+    nivelAuto = ORDEM[ORDEM.indexOf(nivel) - 1]; gravar('ch_cel_auto', nivelAuto); LENTO.espera = 15000;
+    mudaNivel(nivelAuto); pintaOpcao(); FPS.until = 0; // mostra o FPS de novo, já com o nome do nível
+  }
+  // Pausa > Opções: "Qualidade no celular"
+  function pintaOpcao() {
+    const cx = document.getElementById('tqQual'); if (!cx) return; const e = escolha();
+    for (const b of cx.querySelectorAll('button')) { const on = b.dataset.q === e; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+    cx.querySelector('b').textContent = e === 'auto' ? 'Automática: ' + NIVEIS[nivel].nome : NIVEIS[nivel].nome;
+  }
+  function criaOpcao() {
+    const o = document.getElementById('pauseOpts'); if (!LEVE || !o || document.getElementById('tqQual')) return;
+    const d = document.createElement('div'); d.id = 'tqQual'; d.className = 'opt';
+    d.innerHTML = '<span>Qualidade no celular</span><b></b><div class="seg" style="grid-column:1/3;margin:4px 0 0">'
+      + [['auto', 'Automática'], ...ORDEM.map(k => [k, NIVEIS[k].nome])].map(([k, n]) => `<button type="button" data-q="${k}">${n}</button>`).join('') + '</div>';
+    d.addEventListener('click', e => { const b = e.target.closest('button'); if (b) escolhe(b.dataset.q); });
+    const prim = o.querySelector('.opt'); o.insertBefore(d, prim); pintaOpcao();
+  }
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', criaOpcao); else criaOpcao();
+
+  // ---------- tela acesa durante a partida (Wake Lock); na pausa e nos menus o celular volta a apagar sozinho
+  const ACESA = { quer: false, trava: null, pedindo: false };
+  async function telaAcesa(quer) {
+    ACESA.quer = quer;
+    if (!quer) { const t = ACESA.trava; ACESA.trava = null; if (t) try { await t.release(); } catch (e) { } return; }
+    if (ACESA.trava || ACESA.pedindo || document.hidden || !navigator.wakeLock) return;
+    ACESA.pedindo = true;
+    try {
+      const t = await navigator.wakeLock.request('screen');
+      if (!ACESA.quer) t.release().catch(() => { }); // a partida acabou enquanto o navegador respondia
+      else { ACESA.trava = t; t.addEventListener('release', () => { if (ACESA.trava === t) ACESA.trava = null; }); }
+    } catch (e) { } // bateria fraca ou navegador sem suporte: joga normal
+    ACESA.pedindo = false;
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && ACESA.quer) telaAcesa(true); }); // o Android solta ao trocar de app
+
   // FPS no canto nos primeiros 10 s de cada partida (para o Thales ver se roda liso)
   const fpsEl = document.createElement('div');
   fpsEl.id = 'tqFps';
@@ -69,11 +162,11 @@
     FPS.n++;
     if (now - FPS.t0 >= 1000) {
       const f = Math.round(FPS.n * 1000 / (now - FPS.t0)); FPS.t0 = now; FPS.n = 0; FPS.last = f;
-      fpsEl.textContent = f + ' FPS' + (LEVE ? ' · leve' : ''); fpsEl.style.color = f >= 45 ? '#9f9' : f >= 28 ? '#ff6' : '#f77';
+      fpsEl.textContent = f + ' FPS' + (LEVE ? ' · ' + NIVEIS[nivel].nome.toLowerCase() : ''); fpsEl.style.color = f >= 45 ? '#9f9' : f >= 28 ? '#ff6' : '#f77';
       fpsEl.style.display = 'block';
     }
   }
-  window.__toqueGfx = { capGfx, CAP, get leve() { return LEVE; }, FPS };
+  window.__toqueGfx = { NIVEIS, nivelPeloAparelho, vigiaFps, escolhe, LENTO, ACESA, get nivel() { return nivel; }, get leve() { return LEVE; }, FPS }; // para testes automáticos
 
   // ---------- estado do controle virtual (índices do layout "standard" da Gamepad API)
   const axes = [0, 0, 0, 0];
@@ -314,8 +407,10 @@
   }
 
   // ---------- só aparece durante a partida (HUD visível e nenhuma tela/guia aberta)
-  let tried = false;
+  let tried = false, antes = 0;
   function tick() {
+    const agora = performance.now(), dt = agora - antes; antes = agora;
+    ligaTeto();
     const hud = document.getElementById('hud'), guide = document.getElementById('guide');
     const scr = document.querySelector('.screen:not(.hidden)');
     const guideOpen = !!(guide && getComputedStyle(guide).display !== 'none'); // position:fixed: offsetParent não serve
@@ -323,7 +418,8 @@
     const show = playing && !scr && !guideOpen;
     document.body.classList.toggle('jogando', show); // aviso de retrato só na partida, nunca por cima de menus
     if (show !== visible) {
-      visible = show; root.classList.toggle('on', show);
+      visible = show; root.classList.toggle('on', show); telaAcesa(show);
+      LENTO.t = LENTO.n = 0; if (show) LENTO.espera = Math.max(LENTO.espera, 5000);
       if (!show) releaseAll();
       if (show && !tried) { // na 1ª partida: tela cheia e deitado (o navegador só deixa depois de um toque, que já houve no menu)
         tried = true;
@@ -331,7 +427,7 @@
         try { const o = window.screen && window.screen.orientation; const p = o && o.lock && o.lock('landscape'); p && p.catch && p.catch(() => { }); } catch (e) { }
       }
     }
-    if (show) { capGfx(); syncExtras(); rotulos(performance.now()); iaBadge(); }
+    if (show) { vigiaFps(dt); syncExtras(); rotulos(performance.now()); iaBadge(); }
     fpsTick(performance.now(), show);
     requestAnimationFrame(tick);
   }
