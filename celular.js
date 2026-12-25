@@ -233,6 +233,15 @@
   body.toque #topRes span:has(>small:only-child){display:none}
   body.toque #resBar{display:none}
   body.toque.tqInfo #resBar{display:block}
+  /* pausa e ajuda no meio da partida: some tudo o que é da cena (placar, radar, etiquetas) e fica só o menu */
+  body.toque.tqMenu>div:not(.lil-gui):not(#loadOv):not(#fsAviso):not(#toqueGira),body.toque.tqMenu #hud *{visibility:hidden!important}
+  body.toque.tqMenu.tqRadio #radio,body.toque.tqMenu.tqRadio #radio *{visibility:visible!important}
+  body.toque #sPause .col{padding-top:14px}
+  body.toque #sPause h2{font-size:24px;display:inline-block;margin-right:12px} body.toque #sPause #pauseMis{display:inline;margin:0}
+  body.toque #sPause .row{gap:8px} body.toque #tqTopo .btn{text-align:center}
+  body.toque #sPause input[type=range]{height:28px;margin:0}
+  body.toque #sPause .optChk{padding:8px 0;margin:0}
+  #tqFechaEd{position:fixed;left:12px;top:12px;z-index:41;display:none;min-height:48px;padding:10px 18px;font:700 16px 'Chakra Petch',sans-serif;color:#e8fff2;background:rgba(30,120,80,.92);border:1px solid #8cffe1;border-radius:10px}
   /* Modo IA: no celular o painel cobria ZOOM e o radar; agora fica atrás do INFO, no centro, abaixo de II/INFO */
   body.toque:not(.tqInfo) #aiPanel{display:none!important}
   body.toque #aiPanel{z-index:32!important;top:80px!important;right:auto!important;left:50%;transform:translateX(-50%) scale(.85);transform-origin:top center;max-height:62vh;overflow:auto}
@@ -395,6 +404,111 @@
   };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', observa); else observa();
 
+  // ---------- menus, pausa e ajuda sem teclado nem mouse
+  const AJUDA = [
+    ['Analógico esquerdo', 'Anda para onde a câmera olha (↑ frente, ↓ ré, ← → para os lados)'],
+    ['Arrastar na direita', 'Câmera e mira. O veículo vira sozinho para onde você olha'],
+    ['FOGO', 'Arma principal: segure para continuar atirando'],
+    ['MÍSSIL', 'Segure com o alvo na mira até travar e solte para disparar. Toque rápido dispara no alvo mais alinhado'],
+    ['▲ · ▼', 'Helicóptero, disco, drone e caça: sobe e desce'],
+    ['TROCA', 'Assume o veículo mais próximo'],
+    ['CÂM', 'Visão interna, atrás ou afastada'],
+    ['ZOOM', 'Aproxima a mira'],
+    ['AUTO', 'Tanque: mira automática no alvo sob a mira'],
+    ['FREIO', 'Tanque, buggy e aerodeslizador: freio de mão'],
+    ['TURBO', 'Helicóptero e caça: acelera para a frente'],
+    ['ONDA', 'Disco: onda de choque'],
+    ['INFO', 'Resumo do exército e dos inimigos'],
+    ['II', 'Pausa, com opções e tela cheia'],
+    ['Assistência de mira', 'Alvo perto do centro puxa o tiro; o losango dourado mostra onde atirar', 'm-facil'],
+    ['Modo Clássico', 'Tanque: ← → giram o casco, ↑ ↓ aceleram e dão ré; sem assistência de mira', 'm-classico'],
+    ['Controle Bluetooth', 'Também funciona: ao apertar um botão dele, os toques dão lugar ao controle'],
+  ];
+  const DICAS = ['Arraste o dedo no lado direito para mirar e segure FOGO para atirar.', 'Segure MÍSSIL até travar no alvo e solte para lançar.', 'TROCA assume o veículo mais próximo.', 'Em Pausa dá para mudar a qualidade, a sensibilidade da mira e a tela cheia.'];
+  const $ = id => document.getElementById(id);
+  const poe = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
+  // troca só os pedaços de texto (não mexe em botões nem em ícones dentro do elemento)
+  function traduzNos(el, f) {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+    while ((n = w.nextNode())) { const v = f(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; }
+  }
+  const vigia = (id, f) => { const el = $(id); if (!el) return; const faz = () => traduzNos(el, f); new MutationObserver(faz).observe(el, { childList: true, characterData: true, subtree: true }); faz(); };
+  const tMenu = t => t.replace(/com A\/D/g, 'com ← →').replace('Clique para alternar', 'Toque para alternar').replace(' (teclas 1–9 e 0)', '')
+    .replace('Troque a qualquer momento com as teclas numéricas (Tab mostra o painel).', 'Troque com TROCA perto do veículo.').replace('Troque com F perto', 'Troque com TROCA perto')
+    .replace(' · Alt+Enter: tela cheia', '').replace('Sensibilidade do mouse', 'Sensibilidade da mira').replace('Inverter o eixo Y do mouse', 'Inverter a mira para cima e para baixo');
+  const tTip = t => t.replace(/^F: assumir/, 'TROCA: assumir');
+
+  // tela cheia: o Android sai dela ao trocar de app ou no gesto de voltar, e antes não havia como entrar de novo sem teclado
+  const cheia = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const podeCheia = () => (document.fullscreenEnabled || document.webkitFullscreenEnabled)
+    && (cheia() || !matchMedia('(display-mode: fullscreen)').matches); // app instalado já abre sem barras: o botão não faria nada
+  async function deitado() { try { await screen.orientation.lock('landscape'); } catch (e) { } }
+  async function alternaCheia() {
+    const d = document, r = d.documentElement;
+    try {
+      if (cheia()) await (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+      else { await (r.requestFullscreen || r.webkitRequestFullscreen).call(r, { navigationUI: 'hide' }); await deitado(); }
+    } catch (e) { }
+    pintaCheia();
+  }
+  function pintaCheia() {
+    for (const b of document.querySelectorAll('.tqCheia')) { b.classList.toggle('hidden', !podeCheia()); poe(b, cheia() ? 'Sair da tela cheia' : 'Tela cheia'); }
+  }
+  document.addEventListener('fullscreenchange', pintaCheia); document.addEventListener('webkitfullscreenchange', pintaCheia);
+  const botao = (txt, f) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = txt; if (f) b.addEventListener('click', f); return b; };
+
+  // sensibilidade: o ajuste original é o do mouse e não muda nada no toque; aqui vai o do controle (padSens), que é por onde o toque entra
+  function pintaSens() {
+    const S = window.__CH && window.__CH.S, r = $('tqSens'); if (!S || !r) return;
+    r.value = Math.round(S.padSens * 100); poe($('tqSensV'), r.value + '%');
+  }
+  function criaMenus() {
+    const go = $('btnResume'), sens = $('sensR');
+    if (go && !$('tqTopo')) {
+      const l = document.createElement('div'); l.id = 'tqTopo'; l.className = 'row'; go.before(l);
+      const t = botao('Tela cheia', alternaCheia); t.classList.add('tqCheia'); l.append(go, t);
+      const aj = botao('Controles'); aj.dataset.go = 'sHelp'; $('pauseOpts').after(aj); // o jogo já trata data-go e volta para a pausa
+    }
+    if (sens && !$('tqSens')) {
+      const d = document.createElement('div'); d.className = 'opt';
+      d.innerHTML = '<span>Sensibilidade da mira</span><b id="tqSensV"></b><input id="tqSens" type="range" min="30" max="250" step="5" aria-label="Sensibilidade da mira">';
+      const velho = sens.closest('.opt'); velho.before(d); velho.classList.add('hidden');
+      d.querySelector('input').addEventListener('input', e => {
+        const S = window.__CH && window.__CH.S; if (!S) return;
+        S.padSens = +e.target.value / 100; gravar('ch_gfx8', JSON.stringify(S)); pintaSens();
+      });
+    }
+    const pe = document.querySelector('#sMenu .foot');
+    if (pe && !pe.dataset.tq) { // rodapé do menu: sai o "Alt+Enter: tela cheia" e entra um botão
+      pe.dataset.tq = 1; const b = pe.querySelector('b'); if (b) { if (b.nextSibling) b.nextSibling.remove(); b.remove(); }
+      const t = botao('Tela cheia', alternaCheia); t.classList.add('tqCheia'); pe.before(t);
+    }
+    const tab = document.querySelector('#sHelp table.keys');
+    if (tab) tab.innerHTML = AJUDA.map(([k, v, c]) => `<tr${c ? ` class="${c}"` : ''}><td>${k}</td><td>${v}</td></tr>`).join('');
+    const dica = $('ldDica'); if (dica && dica.textContent.startsWith('Dica: ')) dica.textContent = 'Dica: ' + DICAS[Math.floor(Math.random() * DICAS.length)];
+    for (const id of ['sMenu', 'sArcade', 'sPause', 'briefVeh']) vigia(id, tMenu);
+    vigia('tip', tTip);
+    const re = $('btnRestart'); if (re) re.addEventListener('click', () => document.body.classList.add('tqRadio')); // no multijogador a resposta vem pelo rádio
+    // editor de gráficos: só fechava com a tecla G, então quem abria no celular ficava preso
+    const x = document.createElement('button'); x.type = 'button'; x.id = 'tqFechaEd'; x.textContent = '✕ Fechar editor';
+    x.addEventListener('click', () => { key('keydown', 'KeyG'); key('keyup', 'KeyG'); }); document.body.appendChild(x);
+    pintaCheia();
+  }
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', criaMenus); else criaMenus();
+  const editorAberto = () => { const g = document.querySelector('.lil-gui.root'); return !!(g && g.style.display !== 'none'); };
+  let menuAntes = false, edAntes = false;
+  function menus(playing, ed) { // chamada a cada quadro: só mexe na página quando o estado muda
+    const m = playing && (!$('sPause').classList.contains('hidden') || !$('sHelp').classList.contains('hidden'));
+    if (m !== menuAntes) { menuAntes = m; document.body.classList.toggle('tqMenu', m); document.body.classList.remove('tqRadio'); if (m) { pintaSens(); pintaCheia(); } }
+    if (ed !== edAntes) { edAntes = ed; $('tqFechaEd').style.display = ed ? 'block' : 'none'; }
+  }
+  // foi para outro app no meio da partida: volta na pausa, não no meio do tiroteio (no multijogador a partida não para)
+  document.addEventListener('visibilitychange', () => {
+    const CH = window.__CH; if (!document.hidden || !visible || !CH || (CH.NET && CH.NET.on)) return;
+    key('keydown', 'Escape'); key('keyup', 'Escape');
+  });
+  window.__toqueMenu = { tMenu, tTip, podeCheia, editorAberto };
+
   // ---------- rótulos dos prédios: no celular só aparecem quando o prédio está danificado (com 100% eles se amontoam)
   let lblT = 0;
   function rotulos(now) {
@@ -415,7 +529,8 @@
     const scr = document.querySelector('.screen:not(.hidden)');
     const guideOpen = !!(guide && getComputedStyle(guide).display !== 'none'); // position:fixed: offsetParent não serve
     const playing = !!(hud && !hud.classList.contains('hidden'));
-    const show = playing && !scr && !guideOpen;
+    const ed = editorAberto(); menus(playing, ed);
+    const show = playing && !scr && !guideOpen && !ed;
     document.body.classList.toggle('jogando', show); // aviso de retrato só na partida, nunca por cima de menus
     if (show !== visible) {
       visible = show; root.classList.toggle('on', show); telaAcesa(show);
