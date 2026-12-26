@@ -1,0 +1,92 @@
+{
+  "name": "Contato Hostil",
+  "short_name": "Contato Hostil",
+  "description": "Defenda a base na serra contra a invasão alienígena com torreta, tanque e helicóptero.",
+  "lang": "pt-BR",
+  "id": "./",
+  "start_url": "./?app=1",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": [
+    "fullscreen",
+    "standalone"
+  ],
+  "orientation": "landscape",
+  "background_color": "#020806",
+  "theme_color": "#020806",
+  "categories": [
+    "games"
+  ],
+  "icons": [
+    {
+      "src": "assets/icones/icone-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/icones/icone-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/icones/icone-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Arcade · Tanque Jaguar",
+      "short_name": "Tanque",
+      "description": "Começa direto uma partida de Arcade com o tanque",
+      "url": "./?app=1&atalho=tanque",
+      "icons": [
+        {
+          "src": "assets/icones/icone-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Arcade · Helicóptero Harpia",
+      "short_name": "Helicóptero",
+      "description": "Começa direto uma partida de Arcade com o helicóptero",
+      "url": "./?app=1&atalho=heli",
+      "icons": [
+        {
+          "src": "assets/icones/icone-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Arcade · Todos os veículos",
+      "short_name": "Todos",
+      "description": "Os 10 veículos, pista com caças e disco",
+      "url": "./?app=1&atalho=todos",
+      "icons": [
+        {
+          "src": "assets/icones/icone-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "MOBA 3 contra 3",
+      "short_name": "MOBA",
+      "description": "3 pistas, você e 2 aliados contra 3 pilotos-robô",
+      "url": "./?app=1&atalho=moba",
+      "icons": [
+        {
+          "src": "assets/icones/icone-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}
