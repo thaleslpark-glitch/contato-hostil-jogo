@@ -2,6 +2,7 @@
 // Ideia: o jogo já entende controle de videogame (Gamepad API, layout Xbox). Este arquivo cria um "controle virtual"
 // feito de toques e o entrega ao jogo pelo mesmo navigator.getGamepads(), então main.js não muda nada.
 //   analógico esquerdo = mover · arrastar na metade direita = mirar (analógico direito)
+//   VEÍC. = lista de veículos (teclas 1 a 0)
 //   FOGO = RT · MÍSSIL = LT · ▲/▼ = A/B (altitude do helicóptero) · TROCA = Y · CÂM = X · II = Start · ZOOM = tecla Z
 // Aparece sozinho em telas de toque; no PC dá para testar com ?toque=1.
 (() => {
@@ -220,6 +221,19 @@
   body.toque #status label{display:none} body.toque #status .bar{margin:2px 0}
   body.toque #obj{font-size:11px;padding:5px 8px;max-width:38vw}
   body.toque #vehPanel{opacity:.55;transform:scale(.8);transform-origin:left center}
+  /* a lista do jogo ficava em cima do analógico e não aceitava o dedo: dá lugar ao botão VEÍC. (só some quando ele existe) */
+  body.toque.tqTemVeic #vehPanel{visibility:hidden!important}
+  #toque .veic{display:none;width:48px;height:44px;left:50%;top:30px;margin-left:-78px;border-radius:12px;font-size:11px;flex-direction:column;gap:3px}
+  body.tqTemVeic #toque .veic{display:flex}
+  #toque .veic span{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;width:36px} #toque .veic i{width:5px;height:5px;border-radius:1px}
+  #tqVeics{position:absolute;z-index:1;display:none;pointer-events:auto;top:80px;left:50%;transform:translateX(-50%);box-sizing:border-box;width:min(620px,calc(100vw - 16px));
+    max-height:calc(100vh - 88px);overflow:auto;touch-action:pan-y;padding:6px;gap:6px;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));background:rgba(4,14,16,.88);border:1px solid rgba(140,255,225,.45);border-radius:12px}
+  body.tqVeic #tqVeics{display:grid} body.tqVeic #tqFps{visibility:hidden}
+  #tqVeics .v{box-sizing:border-box;min-height:50px;padding:5px 8px;border:1px solid #3a6a70;border-radius:8px;background:#0b1e22;color:#dff;font:12px 'Chakra Petch',system-ui,sans-serif}
+  #tqVeics .v.eu{background:#0b3a2a;border-color:#6fe} #tqVeics .v.fora{opacity:.6} #tqVeics .v.ap{background:#1d5a5a;border-color:#dff}
+  #tqVeics .v>div{display:flex;justify-content:space-between;gap:4px} #tqVeics .n{display:block;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #tqVeics b{font-size:11px;line-height:13px} #tqVeics .s{font-size:10px;line-height:13px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} #tqVeics .b{height:4px;margin-top:4px;background:#0008}
+  #tqVeics .b i{display:block;height:100%}
   #toque .pausa{top:30px}
   #toque .info{width:44px;height:44px;left:50%;top:30px;margin-left:30px;border-radius:12px;font-size:11px}
   #toque .extra{width:56px;height:56px;left:180px;bottom:150px;font-size:11px;border-color:rgba(255,220,120,.7)}
@@ -264,7 +278,9 @@
     <div class="bt cam" data-b="2">CÂM</div>
     <div class="bt zoom" data-k="KeyZ">ZOOM</div>
     <div class="bt pausa" data-b="9">II</div>
-    <div class="bt info" id="tqInfo">INFO</div>`;
+    <div class="bt info" id="tqInfo">INFO</div>
+    <div class="bt veic" id="tqVeicBt">VEÍC.<span></span></div>
+    <div id="tqVeics"></div>`;
   const gira = document.createElement('div'); gira.id = 'toqueGira';
   gira.innerHTML = '<div>📱↻<br><br>Vire o celular deitado para jogar.</div>';
   const mount = () => { document.body.appendChild(root); document.body.appendChild(gira); document.body.appendChild(fpsEl); document.body.classList.add('toque'); };
@@ -307,7 +323,7 @@
   // ---------- botões
   const key = (type, code) => dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true }));
   for (const el of root.querySelectorAll('.bt')) {
-    if (el.id === 'tqInfo') continue; // INFO tem toque próprio (liga/desliga)
+    if (el.id === 'tqInfo' || el.id === 'tqVeicBt') continue; // têm toque próprio (liga/desliga)
     const b = el.dataset.b != null ? +el.dataset.b : null, k = el.dataset.k;
     el.addEventListener('touchstart', e => {
       kill(e); el.classList.add('x'); vibra(b === 7 ? 8 : 15);
@@ -331,7 +347,60 @@
   }
   // ---------- INFO: mostra/esconde o resumo do exército e dos inimigos (no celular fica escondido para não cobrir a cena)
   const infoBt = root.querySelector('#tqInfo');
-  infoBt.addEventListener('touchstart', e => { kill(e); vibra(10); document.body.classList.toggle('tqInfo'); infoBt.classList.toggle('x', document.body.classList.contains('tqInfo')); }, { passive: false });
+  infoBt.addEventListener('touchstart', e => { kill(e); vibra(10); abreVeics(false); document.body.classList.toggle('tqInfo'); infoBt.classList.toggle('x', document.body.classList.contains('tqInfo')); }, { passive: false });
+
+  // ---------- VEÍC.: troca para qualquer veículo, de qualquer distância (no PC são as teclas 1 a 0; o TROCA só pega quem está perto)
+  // Lê a lista que o próprio jogo monta (#vehPanel), então teclas, nomes, vida e fila da fábrica são sempre os dele.
+  const veicBt = root.querySelector('#tqVeicBt'), veics = root.querySelector('#tqVeics'), pontos = veicBt.querySelector('span');
+  const corVida = f => f <= 0 ? '#566' : f > 50 ? '#6f6' : f > 25 ? '#fc4' : '#f54';
+  function leVeics() {
+    const p = document.getElementById('vehPanel'), CH = window.__CH;
+    if (!p || p.style.display === 'none' || !CH || !CH.switchByKey || (CH.NET && CH.NET.on)) return []; // multijogador: cada um fica no seu, e a lista do jogo continua
+    return [...p.querySelectorAll('[data-k]')].map(d => {
+      const b = d.querySelectorAll('b'), v = d.querySelector('span'), st = v && v.nextElementSibling;
+      return { k: +d.dataset.k, nome: b[1] ? b[1].textContent : '', vida: parseInt(v && v.textContent) || 0, estado: st ? st.textContent : '' };
+    });
+  }
+  function abreVeics(on) {
+    if (on === document.body.classList.contains('tqVeic')) return;
+    document.body.classList.toggle('tqVeic', on); veicBt.classList.toggle('x', on);
+    if (on) { document.body.classList.remove('tqInfo'); infoBt.classList.remove('x'); veics.scrollTop = 0; }
+  }
+  let veicT = 0, vidaT = 0;
+  function syncVeics(now) { // atualiza os cartões no lugar: recriar no meio do toque faria o toque se perder
+    if (now - veicT < 200) return; veicT = now;
+    // o main.js usa G.vpT para duas coisas (contador de quadros e relógio), então a vida na lista dele só mudava ao trocar de veículo.
+    // 14 faz o próximo quadro redesenhar a lista (15 % 15 === 0). Se o main.js for corrigido, isto continua inofensivo.
+    if (now - vidaT > 500) { vidaT = now; const G = window.__CH && window.__CH.G; if (G) G.vpT = 14; }
+    const l = leVeics(), tem = l.length > 1;
+    document.body.classList.toggle('tqTemVeic', tem); if (!tem) { abreVeics(false); return; }
+    while (pontos.children.length > l.length) pontos.lastChild.remove();
+    while (pontos.children.length < l.length) pontos.appendChild(document.createElement('i'));
+    l.forEach((v, i) => { pontos.children[i].style.background = corVida(v.vida); });
+    if (veics.children.length !== l.length) veics.innerHTML = l.map(() => '<div class="v" role="button"><span class="n"></span><div><span class="s"></span><b></b></div><div class="b"><i></i></div></div>').join('');
+    l.forEach((v, i) => {
+      const c = veics.children[i], q = s => c.querySelector(s), poe = (e, t) => { if (e.textContent !== t) e.textContent = t; };
+      c.dataset.v = v.k; c.classList.toggle('eu', v.estado === 'PILOTANDO'); c.classList.toggle('fora', v.vida <= 0);
+      poe(q('.n'), v.nome); poe(q('b'), v.vida + '%'); poe(q('.s'), v.estado); q('b').style.color = corVida(v.vida);
+      const bar = q('.b i'); bar.style.width = v.vida + '%'; bar.style.background = corVida(v.vida);
+    });
+  }
+  veicBt.addEventListener('touchstart', e => { kill(e); vibra(10); veicT = 0; syncVeics(performance.now()); abreVeics(!document.body.classList.contains('tqVeic')); }, { passive: false });
+  // escolhe ao SOLTAR o dedo no mesmo cartão: dá para desistir arrastando para fora, e rolar a lista em tela pequena não troca ninguém
+  let ap = null;
+  const soltaAp = () => { if (ap) ap.c.classList.remove('ap'); ap = null; };
+  veics.addEventListener('touchstart', e => {
+    e.stopPropagation(); if (ap) return; const c = e.target.closest('.v'); if (!c) return;
+    const t = e.changedTouches[0]; ap = { c, id: t.identifier, x: t.clientX, y: t.clientY }; c.classList.add('ap');
+  }, { passive: true });
+  veics.addEventListener('touchmove', e => { e.stopPropagation(); if (ap) for (const t of e.changedTouches) if (t.identifier === ap.id && Math.hypot(t.clientX - ap.x, t.clientY - ap.y) > 14) return soltaAp(); }, { passive: true });
+  veics.addEventListener('touchend', e => {
+    kill(e); if (!ap || ![...e.changedTouches].some(t => t.identifier === ap.id)) return;
+    const c = ap.c, k = +c.dataset.v; soltaAp(); vibra(15); abreVeics(false);
+    if (!c.classList.contains('eu')) window.__CH.switchByKey(k); // destruído: o jogo avisa pelo rádio ou passa na frente da fila da fábrica
+  }, { passive: false });
+  veics.addEventListener('touchcancel', e => { e.stopPropagation(); soltaAp(); });
+  window.__toqueVeics = { leVeics, syncVeics, abreVeics };
 
   // ---------- botões extras por veículo: teclas que o controle de videogame não tem (Q, Espaço, Shift, R)
   const EXTRA = {
@@ -412,6 +481,7 @@
     ['MÍSSIL', 'Segure com o alvo na mira até travar e solte para disparar. Toque rápido dispara no alvo mais alinhado'],
     ['▲ · ▼', 'Helicóptero, disco, drone e caça: sobe e desce'],
     ['TROCA', 'Assume o veículo mais próximo'],
+    ['VEÍC.', 'Lista com a vida de todos: toque em um para assumir, de qualquer distância'],
     ['CÂM', 'Visão interna, atrás ou afastada'],
     ['ZOOM', 'Aproxima a mira'],
     ['AUTO', 'Tanque: mira automática no alvo sob a mira'],
@@ -424,7 +494,7 @@
     ['Modo Clássico', 'Tanque: ← → giram o casco, ↑ ↓ aceleram e dão ré; sem assistência de mira', 'm-classico'],
     ['Controle Bluetooth', 'Também funciona: ao apertar um botão dele, os toques dão lugar ao controle'],
   ];
-  const DICAS = ['Arraste o dedo no lado direito para mirar e segure FOGO para atirar.', 'Segure MÍSSIL até travar no alvo e solte para lançar.', 'TROCA assume o veículo mais próximo.', 'Em Pausa dá para mudar a qualidade, a sensibilidade da mira e a tela cheia.'];
+  const DICAS = ['Arraste o dedo no lado direito para mirar e segure FOGO para atirar.', 'Segure MÍSSIL até travar no alvo e solte para lançar.', 'TROCA assume o veículo mais próximo; VEÍC. mostra todos.', 'Em Pausa dá para mudar a qualidade, a sensibilidade da mira e a tela cheia.'];
   const $ = id => document.getElementById(id);
   const poe = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
   // troca só os pedaços de texto (não mexe em botões nem em ícones dentro do elemento)
@@ -434,8 +504,15 @@
   }
   const vigia = (id, f) => { const el = $(id); if (!el) return; const faz = () => traduzNos(el, f); new MutationObserver(faz).observe(el, { childList: true, characterData: true, subtree: true }); faz(); };
   const tMenu = t => t.replace(/com A\/D/g, 'com ← →').replace('Clique para alternar', 'Toque para alternar').replace(' (teclas 1–9 e 0)', '')
-    .replace('Troque a qualquer momento com as teclas numéricas (Tab mostra o painel).', 'Troque com TROCA perto do veículo.').replace('Troque com F perto', 'Troque com TROCA perto')
+    .replace('Troque a qualquer momento com as teclas numéricas (Tab mostra o painel).', 'Troque a qualquer momento em VEÍC.').replace('Troque com F perto do veículo.', 'Troque a qualquer momento em VEÍC.')
+    .replace('Tecla 0 = caça capturado; os outros veículos estão no painel (Tab).', 'O caça capturado e os outros veículos estão em VEÍC.')
+    .replace('São 10 veículos, teclas 1 a 9 e 0: Torreta 1, Tanque 2, Helicóptero 3, Disco 4, Caça Gavião 5, Mamute 6, Aerodeslizador 7, Bigfoot 8, Buggy 9 e Drone 0.', 'São 10 veículos, todos em VEÍC.')
     .replace(' · Alt+Enter: tela cheia', '').replace('Sensibilidade do mouse', 'Sensibilidade da mira').replace('Inverter o eixo Y do mouse', 'Inverter a mira para cima e para baixo');
+  // texto da missão: teclas e botões do mouse viram os botões da tela
+  const tMissao = t => tq(tMenu(t).replace(/Caça Gavião = \d+/g, 'Caça Gavião em VEÍC.')
+    .replace(/:? ((?:[A-ZÀ-Ú][a-zà-ú0-9]* = \d+(?:, )?){2,})\./g, (m, l) => (m[0] === ':' ? '.' : '') + ' Em VEÍC.: ' + l.replace(/ = \d+/g, '') + '.')
+    .replace('aperte F perto dela para trocar', 'use TROCA perto dela ou VEÍC').replace('Troque entre eles com F', 'Troque entre eles em VEÍC.')
+    .replace(/clique o botão direito/g, 'toque em MÍSSIL').replace(/clique de novo/g, 'toque de novo'));
   const tTip = t => t.replace(/^F: assumir/, 'TROCA: assumir');
 
   // tela cheia: o Android sai dela ao trocar de app ou no gesto de voltar, e antes não havia como entrar de novo sem teclado
@@ -487,7 +564,9 @@
     if (tab) tab.innerHTML = AJUDA.map(([k, v, c]) => `<tr${c ? ` class="${c}"` : ''}><td>${k}</td><td>${v}</td></tr>`).join('');
     const dica = $('ldDica'); if (dica && dica.textContent.startsWith('Dica: ')) dica.textContent = 'Dica: ' + DICAS[Math.floor(Math.random() * DICAS.length)];
     for (const id of ['sMenu', 'sArcade', 'sPause', 'briefVeh']) vigia(id, tMenu);
+    vigia('briefText', tMissao);
     vigia('tip', tTip);
+    vigia('radio', t => t.replace(/ pronto na base: tecla \d\./, ' pronto na base: está em VEÍC.'));
     const re = $('btnRestart'); if (re) re.addEventListener('click', () => document.body.classList.add('tqRadio')); // no multijogador a resposta vem pelo rádio
     // editor de gráficos: só fechava com a tecla G, então quem abria no celular ficava preso
     const x = document.createElement('button'); x.type = 'button'; x.id = 'tqFechaEd'; x.textContent = '✕ Fechar editor';
@@ -507,7 +586,7 @@
     const CH = window.__CH; if (!document.hidden || !visible || !CH || (CH.NET && CH.NET.on)) return;
     key('keydown', 'Escape'); key('keyup', 'Escape');
   });
-  window.__toqueMenu = { tMenu, tTip, podeCheia, editorAberto };
+  window.__toqueMenu = { tMissao, tMenu, tTip, podeCheia, editorAberto };
 
   // ---------- rótulos dos prédios: no celular só aparecem quando o prédio está danificado (com 100% eles se amontoam)
   let lblT = 0;
@@ -535,14 +614,14 @@
     if (show !== visible) {
       visible = show; root.classList.toggle('on', show); telaAcesa(show);
       LENTO.t = LENTO.n = 0; if (show) LENTO.espera = Math.max(LENTO.espera, 5000);
-      if (!show) releaseAll();
+      if (!show) { releaseAll(); abreVeics(false); soltaAp(); }
       if (show && !tried) { // na 1ª partida: tela cheia e deitado (o navegador só deixa depois de um toque, que já houve no menu)
         tried = true;
         try { const p = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen({ navigationUI: 'hide' }); p && p.catch && p.catch(() => { }); } catch (e) { }
         try { const o = window.screen && window.screen.orientation; const p = o && o.lock && o.lock('landscape'); p && p.catch && p.catch(() => { }); } catch (e) { }
       }
     }
-    if (show) { vigiaFps(dt); syncExtras(); rotulos(performance.now()); iaBadge(); }
+    if (show) { vigiaFps(dt); syncExtras(); syncVeics(agora); rotulos(performance.now()); iaBadge(); }
     fpsTick(performance.now(), show);
     requestAnimationFrame(tick);
   }
